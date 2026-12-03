@@ -56,6 +56,30 @@ input[type=text]{width:100%;border:2px solid var(--ink);border-radius:14px;paddi
 .tabs button.on{background:#fff;height:44px}
 .tabbody{margin-top:-14px;border-radius:0 0 24px 24px}
 svg text{font-family:inherit}
+.daily{display:flex;align-items:center;gap:10px;width:100%;border:2.5px solid var(--ink);border-radius:22px;box-shadow:0 4px 0 var(--ink);padding:8px 14px;font-size:15px;text-align:left}
+.daily.back{background:var(--coral);cursor:pointer;animation:wob 2.6s ease-in-out infinite}
+.daily.back .muted{color:#5A3020}
+.daily.face{background:#fff}
+.flipin{animation:flip .6s ease-out both}
+@keyframes flip{0%{transform:perspective(600px) rotateY(90deg)}100%{transform:perspective(600px) rotateY(0)}}
+@keyframes wob{0%,86%,100%{transform:rotate(0)}90%{transform:rotate(-2deg)}94%{transform:rotate(2deg)}}
+.jig{animation:jig .45s ease-out}
+@keyframes jig{0%{transform:scale(1)}30%{transform:scale(1.15,.85)}60%{transform:scale(.92,1.08) rotate(-6deg)}100%{transform:none}}
+.medal{width:40px;height:40px;flex:none;border-radius:20px;border:2.5px dashed #B79C88;display:flex;align-items:center;justify-content:center;font-size:20px;color:#B79C88}
+.medal.on{border:2.5px solid var(--ink);background:var(--sun);color:var(--ink)}
+.medal.big{width:110px;height:110px;border-radius:55px;font-size:60px}
+.hold{position:relative;width:160px;height:160px;border-radius:80px;border:0;background:none;padding:0;cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none;display:flex;align-items:center;justify-content:center}
+.hold .ring{position:absolute;inset:0;transform:rotate(-90deg)}
+.hold .prog{stroke-dasharray:452;stroke-dashoffset:452}
+.hold.charging .prog{transition:stroke-dashoffset .95s linear;stroke-dashoffset:0}
+.hold.charging>svg:first-child{animation:shake .12s linear infinite}
+@keyframes shake{0%{transform:translate(1px,0)}50%{transform:translate(-1px,1px)}100%{transform:translate(0,-1px)}}
+.confetti{position:fixed;inset:0;pointer-events:none;z-index:30}
+.confetti i{position:absolute;left:50%;top:42%;width:10px;height:15px;border-radius:3px;animation:fly 1.25s cubic-bezier(.15,.7,.4,1) forwards}
+@keyframes fly{to{transform:translate(var(--dx),var(--dy)) rotate(var(--r));opacity:0}}
+.dcard{animation:pop .4s ease-out both}
+@keyframes pop{from{opacity:0;scale:.6}to{opacity:1;scale:1}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
@@ -149,6 +173,89 @@ function locate() {
   });
 }
 
+/* ---------- game: levels, achievements, daily card ---------- */
+const LEVELS = [[0, '初來乍到'], [30, '街頭漫遊者'], [100, '巷弄尋寶人'], [250, '城市探索家'], [500, '在地通'], [1000, '城市達人'], [2000, '城市收藏家'], [3500, '島嶼探險家'], [5000, '台灣旅人'], [10000, '打卡之王']];
+S.ach = S.ach || []; S.daily = S.daily || null; S.dailyCount = S.dailyCount || 0;
+function dayKey(t) { const d = new Date(t); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
+function today() { return dayKey(Date.now()); }
+function sorted() { return [...S.checkins].sort((a, b) => a.time - b.time); }
+function xpInfo() {
+  let xp = 0; const seen = new Set();
+  sorted().forEach((c) => { xp += c.revisit ? 3 : 10; if (c.district && !seen.has(c.district)) { seen.add(c.district); xp += 15; } if (c.daily) xp += 20; });
+  xp += S.ach.length * 30;
+  let lv = 0; LEVELS.forEach((l, i) => { if (xp >= l[0]) lv = i; });
+  const next = LEVELS[lv + 1];
+  return { xp, lv: lv + 1, title: LEVELS[lv][1], next: next ? next[1] : null, need: next ? next[0] - xp : 0, pct: next ? Math.round((xp - LEVELS[lv][0]) / (next[0] - LEVELS[lv][0]) * 100) : 100 };
+}
+const ACH = [
+  { id: 'first', name: '第一枚章', desc: '蓋下人生第一個章', test: (cs) => cs.some((c) => !c.revisit) },
+  { id: 'early', name: '早起的鳥', desc: '早上 7 點前蓋章', test: (cs) => cs.some((c) => new Date(c.time).getHours() < 7) },
+  { id: 'night', name: '夜貓子', desc: '晚上 10 點後蓋章', test: (cs) => cs.some((c) => new Date(c.time).getHours() >= 22) },
+  { id: 'tri', name: '一日三區', desc: '同一天在 3 個不同的區蓋章', test: (cs) => { const m = {}; cs.forEach((c) => { if (c.district) (m[dayKey(c.time)] = m[dayKey(c.time)] || new Set()).add(c.district); }); return Object.values(m).some((x) => x.size >= 3); } },
+  { id: 'sea', name: '海的味道', desc: '旗津燈塔、旗津海岸公園、旗津海產全收集', test: () => ['s1', 's2', 'f2'].every(unlocked) },
+  { id: 'hill', name: '山城旅人', desc: '旗山老街、美濃湖，加上一種山城味道', test: () => unlocked('s18') && unlocked('s19') && (unlocked('f3') || unlocked('f4')) },
+  { id: 'weekend', name: '週末冒險家', desc: '同一個週末蓋 3 個章', test: (cs) => { const m = {}; cs.forEach((c) => { const d = new Date(c.time), w = d.getDay(); if (w === 6 || w === 0) { const sat = new Date(d); sat.setDate(d.getDate() - (w === 0 ? 1 : 0)); const k = dayKey(sat); m[k] = (m[k] || 0) + 1; } }); return Object.values(m).some((n) => n >= 3); } },
+  { id: 'friend', name: '老朋友', desc: '同一個地方去了 3 次', test: (cs) => { const m = {}; cs.forEach((c) => { m[c.target] = (m[c.target] || 0) + 1; }); return Object.values(m).some((n) => n >= 3); } },
+  { id: 'far', name: '一日遠征', desc: '同一天兩個章相隔超過 30 公里', test: (cs) => { const m = {}; cs.forEach((c) => (m[dayKey(c.time)] = m[dayKey(c.time)] || []).push(c)); return Object.values(m).some((a) => a.some((x) => a.some((y) => dist(x.lat, x.lng, y.lat, y.lng) > 30000))); } },
+  { id: 'taste', name: '味覺探險家', desc: '收集 6 種高雄味道', test: () => FLAVORS.filter((f) => unlocked(f.id)).length >= 6 },
+  { id: 'ten', name: '十全十美', desc: '收集 10 個印章', test: () => [...SPOTS, ...FLAVORS].filter((x) => unlocked(x.id)).length >= 10 },
+  { id: 'daily3', name: '翻牌達人', desc: '完成 3 張每日神秘卡', test: () => S.dailyCount >= 3 }
+];
+function hasAch(id) { return S.ach.some((a) => a.id === id); }
+function checkAch() { const cs = sorted(); const got = ACH.filter((a) => !hasAch(a.id) && a.test(cs)); got.forEach((a) => S.ach.push({ id: a.id, time: Date.now() })); return got; }
+
+function ensureDaily() {
+  if (S.daily && S.daily.date === today()) return S.daily;
+  const pool = [];
+  const sp = SPOTS.filter((s) => !unlocked(s.id));
+  if (here) sp.sort((a, b) => dist(here.lat, here.lng, a.lat, a.lng) - dist(here.lat, here.lng, b.lat, b.lng));
+  sp.slice(0, 4).forEach((s) => pool.push({ kind: 'item', id: s.id, icon: s.icon, title: '到「' + s.name + '」蓋章' }));
+  FLAVORS.filter((f) => !unlocked(f.id)).slice(0, 4).forEach((f) => pool.push({ kind: 'item', id: f.id, icon: f.icon, title: '吃一份「' + f.name + '」' }));
+  if (Object.keys(litDistricts()).length < 38) pool.push({ kind: 'newdist', icon: 'mountain', title: '去一個還沒點亮的區蓋章' }, { kind: 'newdist', icon: 'mountain', title: '去一個還沒點亮的區蓋章' });
+  const card = pool.length ? pool[Math.floor(Math.random() * pool.length)] : { kind: 'any', icon: 'sun', title: '今天隨便蓋一個章' };
+  S.daily = { date: today(), flipped: false, done: false, card }; save();
+  return S.daily;
+}
+function dailyMatches(x, newDistrict) { const d = S.daily; if (!d || d.date !== today() || !d.flipped || d.done) return false; const c = d.card; return c.kind === 'any' || (c.kind === 'item' && c.id === x.id) || (c.kind === 'newdist' && newDistrict); }
+
+/* ---------- mascot talk ---------- */
+let line = null, poked = 0;
+function moodLine() {
+  const st = stats(), h = new Date().getHours();
+  const last = S.checkins.length ? Math.max(...S.checkins.map((c) => c.time)) : 0;
+  if (!S.name) return ['curious', '我是蓋蓋，專門幫你蓋章的！先告訴我你的名字吧'];
+  if (last && Date.now() - last > 3 * 864e5) return ['sleepy', S.name + '，好幾天沒出門了耶…我的印泥都快乾了'];
+  const pool = h < 11 ? ['早安' + S.name + '！今天適合出門蓋章喔', '早餐吃了沒？說不定能順便蓋個章'] : h < 18 ? ['午安～要不要去看個夕陽？', '我的印泥已經準備好了！', '今天的神秘卡翻了沒？'] : ['晚上的愛河很漂亮喔', '今天蓋了幾個章呀？', '夜貓子成就好像就在晚上十點後…噓'];
+  pool.push('高雄有 38 個區，我們才點亮 ' + st.lit + ' 個，還有好多雲霧等你吹散！');
+  return ['happy', pool[new Date().getDate() % pool.length]];
+}
+function poke() {
+  const lines = ['嘿！別戳我啦～', '再戳我就蓋在你臉上喔', '我是印章不是按鈕！…好啦也算是', '癢癢的～', '你戳我 ' + (poked + 1) + ' 次了，要不要去戳個景點？', '我的皇冠是真的喔，打卡之王才能戴'];
+  line = ['cheer', lines[poked % lines.length]]; poked++;
+  const m = $('#mas'); if (m) { m.classList.remove('jig'); void m.offsetWidth; m.classList.add('jig'); }
+  const b = $('#talk'); if (b) b.textContent = line[1];
+  if (m) m.innerHTML = mascot(line[0], 80);
+}
+
+/* ---------- effects ---------- */
+let AC = null;
+function audioReady() { try { AC = AC || new (window.AudioContext || window.webkitAudioContext)(); if (AC.state === 'suspended') AC.resume(); } catch (e) {} }
+function thump() {
+  try {
+    if (!AC) return; const t = AC.currentTime;
+    const o = AC.createOscillator(), g = AC.createGain(); o.type = 'sine'; o.frequency.setValueAtTime(190, t); o.frequency.exponentialRampToValueAtTime(48, t + 0.25);
+    g.gain.setValueAtTime(0.9, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.3); o.connect(g).connect(AC.destination); o.start(t); o.stop(t + 0.32);
+    [880, 1175, 1568].forEach((f, i) => { const o2 = AC.createOscillator(), g2 = AC.createGain(); o2.type = 'triangle'; o2.frequency.value = f; const s = t + 0.2 + i * 0.08; g2.gain.setValueAtTime(0.0001, t); g2.gain.setValueAtTime(0.18, s); g2.gain.exponentialRampToValueAtTime(0.001, s + 0.25); o2.connect(g2).connect(AC.destination); o2.start(s); o2.stop(s + 0.28); });
+  } catch (e) {}
+  try { navigator.vibrate && navigator.vibrate([30, 40, 60]); } catch (e) {}
+}
+function confetti() {
+  const box = document.createElement('div'); box.className = 'confetti';
+  const cols = ['#FF8A65', '#FFD45C', '#7ED3B2', '#8EC9F2', '#FF9EAA'];
+  for (let i = 0; i < 44; i++) { const e = document.createElement('i'); const a = Math.random() * Math.PI * 2, r = 120 + Math.random() * 220; e.style.background = cols[i % 5]; e.style.setProperty('--dx', Math.cos(a) * r + 'px'); e.style.setProperty('--dy', Math.sin(a) * r - 80 + 'px'); e.style.setProperty('--r', Math.random() * 720 + 'deg'); box.appendChild(e); }
+  document.body.appendChild(box); setTimeout(() => box.remove(), 1400);
+}
+
 /* ---------- views ---------- */
 let tab = 'home', dexTab = 'spot', drawState = { time: '1h', move: 'scooter', cards: null, pick: null, rerolled: false };
 
@@ -162,22 +269,31 @@ function navHtml() {
 }
 function go(t) { tab = t; render(); window.scrollTo(0, 0); }
 
+function dailyHtml() {
+  if (!S.name) return '';
+  const d = ensureDaily(), c = d.card;
+  if (!d.flipped) return `<button class="daily back" onclick="flipDaily()"><span class="crown">${mascot('happy', 46)}</span><span style="flex:1;text-align:left"><span style="font-size:17px">今日神秘卡</span><br><span class="muted">點我翻開，完成多拿 20 經驗值</span></span><span style="font-size:26px">?</span></button>`;
+  return `<div class="daily face ${justFlipped ? 'flipin' : ''}"><svg width="46" height="46" viewBox="0 0 24 24"><path d="${ICON[c.icon]}" fill="none" stroke="#4A3428" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span style="flex:1"><span class="muted">今日神秘卡${d.done ? ' · 完成了！' : ' · +20 經驗值'}</span><br><span style="font-size:17px">${esc(c.title)}</span></span>${d.done ? '<span class="tag" style="background:#D8F2E8">完成</span>' : `<button class="pill on" onclick="doDaily()">出發</button>`}</div>`;
+}
+let justFlipped = false;
+function flipDaily() { audioReady(); S.daily.flipped = true; justFlipped = true; save(); render(); thump(); justFlipped = false; }
+function doDaily() { const c = S.daily.card; if (c.kind === 'item') openItem(c.id); else if (c.kind === 'newdist') go('map'); else startCheckin(); }
+
 function homeView() {
-  const st = stats();
-  const last = S.checkins.length ? Math.max(...S.checkins.map((c) => c.time)) : 0;
-  const idle = last && (Date.now() - last > 3 * 864e5);
-  const mood = idle ? 'sleepy' : 'happy';
-  const hello = !S.name ? '我是蓋蓋！先告訴我你的名字吧' : idle ? `${esc(S.name)}，好幾天沒出門了耶…要不要去走走？` : `${esc(S.name)}，今天要去哪裡冒險呀？`;
+  const st = stats(), xi = xpInfo();
+  const ml = line || moodLine();
   const stamps = [...SPOTS, ...FLAVORS].filter((x) => unlocked(x.id));
   const mem = S.checkins.filter((c) => c.photo).sort((a, b) => b.time - a.time).slice(0, 12);
   return `
-  <div class="row"><div class="bob">${mascot(mood, 80)}</div><div class="bubble">${hello}${!S.name ? `<div class="row" style="margin-top:8px"><input type="text" id="nm" placeholder="你的暱稱" maxlength="12"><button class="pill on" onclick="setName()">好</button></div>` : ''}</div></div>
+  <div class="row"><button id="mas" class="bob" onclick="poke()" aria-label="戳一下蓋蓋" style="background:none;border:0;padding:0;cursor:pointer">${mascot(ml[0], 80)}</button><div class="bubble"><span id="talk">${esc(ml[1])}</span>${!S.name ? `<div class="row" style="margin-top:8px"><input type="text" id="nm" placeholder="你的暱稱" maxlength="12"><button class="pill on" onclick="setName()">好</button></div>` : ''}</div></div>
+  ${dailyHtml()}
   <div class="card" style="display:flex;flex-direction:column;gap:10px;position:relative">
     <div style="position:absolute;right:22px;top:-11px;width:86px;height:22px;background:var(--sky);opacity:.8;transform:rotate(5deg)"></div>
-    <div class="row" style="justify-content:space-between"><span class="muted" style="font-size:15px">高雄初章</span><button class="pill" style="padding:3px 10px;font-size:12px" onclick="openSettings()">設定</button></div>
-    <div class="row" style="align-items:baseline;gap:6px"><span style="font-size:42px;line-height:1">${st.sp + st.fl}</span><span class="muted" style="font-size:16px">/ ${SPOTS.length + FLAVORS.length} 個印章</span></div>
-    <div class="bar"><i style="width:${Math.max(st.pct, 2)}%"></i></div>
-    <div class="row" style="flex-wrap:wrap;gap:6px;font-size:13px"><span class="tag" style="background:#FFE1D6">景點 ${st.sp}/${SPOTS.length}</span><span class="tag" style="background:#FFF0C2">味道 ${st.fl}/${FLAVORS.length}</span><span class="tag" style="background:#D8F2E8">點亮 ${st.lit}/38 區</span></div>
+    <div class="row" style="justify-content:space-between"><span class="tag" style="background:var(--sun);border:1.5px solid var(--ink);font-size:13px">Lv.${xi.lv} ${xi.title}</span><span class="row" style="gap:6px"><button class="pill" style="padding:3px 10px;font-size:12px" onclick="shareCard()">成就卡</button><button class="pill" style="padding:3px 10px;font-size:12px" onclick="openSettings()">設定</button></span></div>
+    <div class="row" style="align-items:baseline;gap:6px"><span style="font-size:42px;line-height:1">${st.sp + st.fl}</span><span class="muted" style="font-size:16px">/ ${SPOTS.length + FLAVORS.length} 個印章 · 高雄初章</span></div>
+    <div class="bar"><i style="width:${Math.max(xi.pct, 3)}%"></i></div>
+    <div class="muted">${xi.next ? `經驗值 ${xi.xp} · 再 ${xi.need} 就升級成「${xi.next}」` : '你已經是打卡之王了！'}</div>
+    <div class="row" style="flex-wrap:wrap;gap:6px;font-size:13px"><span class="tag" style="background:#FFE1D6">景點 ${st.sp}/${SPOTS.length}</span><span class="tag" style="background:#FFF0C2">味道 ${st.fl}/${FLAVORS.length}</span><span class="tag" style="background:#D8F2E8">點亮 ${st.lit}/38 區</span><span class="tag" style="background:#EAF5FD">成就 ${S.ach.length}/${ACH.length}</span></div>
   </div>
   <div><div class="row" style="justify-content:space-between;margin-bottom:8px"><span style="font-size:17px">我蓋的章</span><span class="muted">還有 ${SPOTS.length + FLAVORS.length - stamps.length} 個等你蓋</span></div>
     ${stamps.length ? `<div class="grid">${stamps.map((x, i) => `<button class="stamp" onclick="openItem('${x.id}')">${stampSvg(x, true, 70, [-6, 5, -3, 6][i % 4])}<span>${x.name}</span></button>`).join('')}</div>` : `<div class="card muted" style="box-shadow:none;text-align:center">還沒有章，按下方的印章按鈕開始第一次冒險吧！</div>`}
@@ -187,30 +303,36 @@ function homeView() {
 
 function mapView() {
   const lit = litDistricts();
-  const col = (n) => { const k = lit[n] || 0; return k >= 4 ? '#FF8A65' : k >= 2 ? '#FFB894' : k >= 1 ? '#FFE2A8' : '#F1E6D8'; };
+  const col = (n) => { const k = lit[n] || 0; return k >= 4 ? '#FF8A65' : k >= 2 ? '#FFB894' : k >= 1 ? '#FFE2A8' : 'url(#fog)'; };
   const pins = SPOTS.map((s) => { const [x, y] = proj(s.lat, s.lng); const got = unlocked(s.id); return `<g onclick="openItem('${s.id}')" style="cursor:pointer"><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="5.5" fill="${got ? '#7ED3B2' : '#fff'}" stroke="#4A3428" stroke-width="2"/></g>`; }).join('');
   let me = '';
   if (here) { const [x, y] = proj(here.lat, here.lng); if (x > 0 && x < MAP.W && y > 0 && y < MAP.H) me = `<circle cx="${x}" cy="${y}" r="9" fill="#8EC9F2" stroke="#4A3428" stroke-width="2.5"/><text x="${x + 12}" y="${y + 4}" font-size="11" fill="#4A3428">你在這</text>`; }
   const st = stats();
   return `
-  <div class="row" style="justify-content:space-between"><div><div class="h1">高雄繪本地圖</div><div class="muted">已點亮 ${st.lit} / 38 區 · 綠點是已蓋章的景點</div></div><button class="pill" onclick="refreshLoc()">定位</button></div>
+  <div class="row" style="justify-content:space-between"><div><div class="h1">高雄繪本地圖</div><div class="muted">雲霧散開 ${st.lit} / 38 區 · 蓋章就能吹散雲霧</div></div><button class="pill" onclick="refreshLoc()">定位</button></div>
   <div class="card" style="padding:6px;background:#DDF0FB">
     <svg viewBox="0 0 ${MAP.W} ${MAP.H}" width="100%" role="img" aria-label="高雄 38 區探索地圖">
+      <defs><pattern id="fog" width="26" height="18" patternUnits="userSpaceOnUse"><rect width="26" height="18" fill="#E4EAEF"/><circle cx="7" cy="10" r="5" fill="#fff" opacity=".9"/><circle cx="13" cy="8" r="6" fill="#fff" opacity=".9"/><circle cx="20" cy="11" r="4" fill="#fff" opacity=".9"/></pattern></defs>
       <g fill="none" stroke="#4A3428" stroke-width="4" stroke-linejoin="round">${MAP.d.map((d) => `<path d="${d.path}"/>`).join('')}</g>
       ${MAP.d.map((d) => `<path d="${d.path}" fill="${col(d.n)}" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"><title>${d.n}區</title></path>`).join('')}
       ${pins}${me}
     </svg>
   </div>
-  <div class="row" style="flex-wrap:wrap;gap:6px 10px;font-size:12px">${[['#F1E6D8', '還在等你'], ['#FFE2A8', '初次見面'], ['#FFB894', '漸漸熟悉'], ['#FF8A65', '老朋友']].map(([c, t]) => `<span class="row" style="gap:4px"><span style="width:14px;height:14px;border-radius:5px;border:2px solid #4A3428;background:${c}"></span>${t}</span>`).join('')}</div>
-  <div class="muted" style="font-size:12px">市區的點比較密，可以用兩指放大地圖。</div>`;
+  <div class="row" style="flex-wrap:wrap;gap:6px 10px;font-size:12px">${[['#E4EAEF', '雲霧中'], ['#FFE2A8', '初次見面'], ['#FFB894', '漸漸熟悉'], ['#FF8A65', '老朋友']].map(([c, t]) => `<span class="row" style="gap:4px"><span style="width:14px;height:14px;border-radius:5px;border:2px solid #4A3428;background:${c}"></span>${t}</span>`).join('')}</div>
+  <div class="muted" style="font-size:12px">綠點是已蓋章的景點；市區的點比較密，可以用兩指放大地圖。</div>`;
 }
 
 function dexView() {
+  const tabs = `<div class="tabs"><button class="${dexTab === 'spot' ? 'on' : ''}" onclick="dexTab='spot';render()">景點</button><button class="${dexTab === 'flavor' ? 'on' : ''}" onclick="dexTab='flavor';render()">12 味</button><button class="${dexTab === 'ach' ? 'on' : ''}" onclick="dexTab='ach';render()">成就</button></div>`;
+  if (dexTab === 'ach') {
+    return `<div class="row"><div style="flex:1"><div class="h1">隱藏成就</div><div class="muted">已解鎖 ${S.ach.length} / ${ACH.length} · 沒解鎖前不會告訴你條件</div></div>${mascot('curious', 56)}</div>${tabs}
+    <div class="card tabbody" style="display:flex;flex-direction:column;gap:8px">${ACH.map((a) => hasAch(a.id) ? `<div class="item" style="cursor:default"><span class="medal on">★</span><span style="flex:1">${a.name}<br><span class="muted" style="font-size:12px">${a.desc}</span></span></div>` : `<div class="item" style="cursor:default;border-style:dashed"><span class="medal">?</span><span style="flex:1;color:#7A5F50">？？？<br><span style="font-size:12px">繼續探索就會遇到</span></span></div>`).join('')}</div>`;
+  }
   const list = dexTab === 'spot' ? SPOTS : FLAVORS;
   const got = list.filter((x) => unlocked(x.id)).length;
   return `
   <div class="row"><div style="flex:1"><div class="h1">${dexTab === 'spot' ? '景點圖鑑' : '味道圖鑑'}</div><div class="muted">已收集 ${got} / ${list.length}</div></div>${mascot('happy', 56)}</div>
-  <div class="tabs"><button class="${dexTab === 'spot' ? 'on' : ''}" onclick="dexTab='spot';render()">景點</button><button class="${dexTab === 'flavor' ? 'on' : ''}" onclick="dexTab='flavor';render()">高雄 12 味</button></div>
+  ${tabs}
   <div class="card tabbody"><div class="grid" style="grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 6px">${list.map((x, i) => `<button class="stamp" onclick="openItem('${x.id}')">${stampSvg(x, !!unlocked(x.id), 72, [-6, 4, -3, 6, -5][i % 5])}<span style="font-size:13px;color:${unlocked(x.id) ? '#4A3428' : '#7A5F50'}">${x.name}</span></button>`).join('')}</div></div>
   <div class="muted" style="text-align:center;font-size:12px">${dexTab === 'flavor' ? '味道卡不指定店家：在高雄任何一間吃到這個味道，拍照蓋章就算' : '到景點 300 公尺內拍照，就能蓋到這個章'}</div>`;
 }
@@ -224,7 +346,7 @@ function drawView() {
   <div class="row" style="flex-wrap:wrap"><span class="muted" style="width:36px">時間</span>${opt([['30m', '30 分'], ['1h', '1 小時'], ['half', '半天']], 'time')}</div>
   <div class="row" style="flex-wrap:wrap"><span class="muted" style="width:36px">交通</span>${opt([['walk', '走路'], ['scooter', '機車'], ['car', '汽車']], 'move')}</div>
   <div class="row">${mascot(d.pick != null ? 'cheer' : 'happy', 80)}<div class="bubble">${!cards ? '幫你抽三張，挑一張喜歡的吧！' : d.pick != null ? '好耶！出發吧，到了記得按印章按鈕！' : '選一張你最想去的～'}</div></div>
-  ${cards ? `<div class="cards">${cards.map((c, i) => `<button class="dcard ${d.pick === i ? 'sel' : ''}" style="transform:rotate(${[-6, 0, 6][i]}deg);${i === 1 ? 'margin-top:-12px' : ''}" onclick="drawState.pick=${i};render()"><span class="tag" style="background:${c.fate ? '#D8F2E8' : '#FFE1D6'};border:1.5px solid #4A3428">${c.fate ? '命運卡' : '機會卡'}</span><svg width="40" height="40" viewBox="0 0 24 24"><path d="${ICON[c.icon]}" fill="none" stroke="#4A3428" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>${esc(c.title)}</span><span class="muted" style="font-size:11px">${esc(c.meta)}</span></button>`).join('')}</div>
+  ${cards ? `<div class="cards">${cards.map((c, i) => `<button class="dcard ${d.pick === i ? 'sel' : ''}" style="transform:rotate(${[-6, 0, 6][i]}deg);${i === 1 ? 'margin-top:-12px' : ''};animation-delay:${i * 0.08}s" onclick="drawState.pick=${i};render()"><span class="tag" style="background:${c.fate ? '#D8F2E8' : '#FFE1D6'};border:1.5px solid #4A3428">${c.fate ? '命運卡' : '機會卡'}</span><svg width="40" height="40" viewBox="0 0 24 24"><path d="${ICON[c.icon]}" fill="none" stroke="#4A3428" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>${esc(c.title)}</span><span class="muted" style="font-size:11px">${esc(c.meta)}</span></button>`).join('')}</div>
   <div class="row"><button class="btn ghost" style="flex:1" onclick="doDraw(true)" ${d.rerolled ? 'disabled' : ''}>${d.rerolled ? '今天重抽用完了' : '免費重抽 1 次'}</button><button class="btn" style="flex:1.3" onclick="goCard()">${d.pick != null ? '就決定是你了！' : '先選一張卡'}</button></div>`
   : `<button class="btn" style="background:var(--sun)" onclick="doDraw(false)">翻牌！</button>`}
   <div class="muted" style="text-align:center;font-size:12px">機會卡當天有效 · 命運卡一週內完成 · 沒完成也不扣分</div>`;
@@ -239,14 +361,14 @@ async function doDraw(re) {
   const reach = speed * mins;
   const pool = SPOTS.filter((s) => !unlocked(s.id)).map((s) => ({ s, m: here ? dist(here.lat, here.lng, s.lat, s.lng) : null }));
   pool.sort(() => Math.random() - 0.5);
-  let near = here ? pool.filter((p) => p.m <= reach) : pool;
-  let far = here ? pool.filter((p) => p.m > reach) : [];
+  const near = here ? pool.filter((p) => p.m <= reach) : pool;
+  const far = here ? pool.filter((p) => p.m > reach) : [];
   const cards = [];
   near.slice(0, 2).forEach((p) => cards.push({ fate: false, id: p.s.id, icon: p.s.icon, title: '去「' + p.s.name + '」蓋章', meta: p.m != null ? '大約 ' + fmtDist(p.m) : p.s.area + '區' }));
   const fl = FLAVORS.filter((f) => !unlocked(f.id)).sort(() => Math.random() - 0.5)[0];
   if (fl) cards.push({ fate: false, id: fl.id, icon: fl.icon, title: '吃一份「' + fl.name + '」', meta: '高雄任何一間都可以' });
   if (cards.length < 3 && far.length) far.slice(0, 3 - cards.length).forEach((p) => cards.push({ fate: true, id: p.s.id, icon: p.s.icon, title: '這週去「' + p.s.name + '」', meta: '比較遠 · 一週內完成' }));
-  if (cards.length < 3) pool.slice(0, 3 - cards.length).forEach((p) => cards.push({ fate: true, id: p.s.id, icon: p.s.icon, title: '這週去「' + p.s.name + '」', meta: p.s.area + '區 · 一週內' }));
+  if (cards.length < 3) pool.filter((p) => !cards.some((c) => c.id === p.s.id)).slice(0, 3 - cards.length).forEach((p) => cards.push({ fate: true, id: p.s.id, icon: p.s.icon, title: '這週去「' + p.s.name + '」', meta: p.s.area + '區 · 一週內' }));
   if (!cards.length) { toast('哇，全部都蓋完了！'); return; }
   drawState.cards = cards.slice(0, 3); drawState.pick = null;
   if (!here) toast('沒拿到定位，先隨機幫你抽');
@@ -267,24 +389,25 @@ function openItem(id) {
   ${x.type === 'spot' ? `<a class="btn ghost" style="text-align:center;text-decoration:none;color:inherit" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${x.lat},${x.lng}">導航 ↗</a>` : ''}
   <button class="btn" onclick="startCheckin('${id}')">${u ? '再來一次（存成回憶）' : '我到了，拍照蓋章！'}</button>`);
 }
-let pending = null;
+let pending = null, ready = null;
 function startCheckin(id) {
+  audioReady();
   if (!id) {
     const list = [...SPOTS].map((s) => ({ s, m: here ? dist(here.lat, here.lng, s.lat, s.lng) : 1e9 })).sort((a, b) => a.m - b.m);
     sheet(`<div class="row">${mascot('curious', 70)}<div class="bubble">要蓋哪個章呢？</div></div>
     <div style="font-size:15px">附近的景點</div>${list.slice(0, 6).map(({ s, m }) => `<button class="item" onclick="startCheckin('${s.id}')">${stampSvg(s, !!unlocked(s.id), 40, 0)}<span style="flex:1">${s.name}<br><span class="muted" style="font-size:12px">${m < 1e9 ? fmtDist(m) : s.area + '區'}</span></span>${unlocked(s.id) ? '<span class="tag" style="background:#D8F2E8">已蓋</span>' : ''}</button>`).join('')}
     <div style="font-size:15px">或是吃到了在地味道</div>${FLAVORS.map((f) => `<button class="item" onclick="startCheckin('${f.id}')">${stampSvg(f, !!unlocked(f.id), 40, 0)}<span style="flex:1">${f.name}</span>${unlocked(f.id) ? '<span class="tag" style="background:#D8F2E8">已蓋</span>' : ''}</button>`).join('')}
     <button class="btn ghost" onclick="refreshLoc(true)">重新定位</button>`);
-    if (!here) locate().then(() => { if ($('#layer').innerHTML) startCheckin(); });
+    if (!here) locate().then(() => { if ($('#layer').innerHTML && !pending) startCheckin(); });
     return;
   }
-  pending = { id, photo: null };
+  pending = { id, photo: null }; ready = null;
   const x = byId(id);
   sheet(`<div class="row">${mascot('curious', 70)}<div class="bubble">${x.type === 'spot' ? '在「' + x.name + '」現場拍一張照片吧！' : '拍一下你的「' + x.name + '」，再告訴我是哪一間店'}</div></div>
   <div id="pv"></div>
   ${x.type === 'flavor' ? '<input type="text" id="shop" placeholder="店名（例如：XX 羊肉爐）" maxlength="30">' : ''}
   <button class="btn" style="background:var(--sun)" onclick="$('#cam').click()">開相機拍照</button>
-  <button class="btn" id="stampBtn" onclick="verify()" disabled style="opacity:.5">蓋章！</button>
+  <button class="btn" id="stampBtn" onclick="verify()" disabled style="opacity:.5">檢查位置</button>
   <div class="muted" style="font-size:12px">朋友版會用手機的定位和時間檢查；${S.test ? '<b>測試模式開著</b>，不檢查距離。' : '景點要在 ' + SPOT_RADIUS + ' 公尺內，味道要在高雄市內。'}</div>`);
 }
 $('#cam').addEventListener('change', (e) => {
@@ -295,8 +418,7 @@ $('#cam').addEventListener('change', (e) => {
     const k = Math.min(1, 640 / Math.max(img.width, img.height));
     const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
     c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
-    pending.photo = c.toDataURL('image/jpeg', 0.7);
-    pending.shotAt = Date.now();
+    pending.photo = c.toDataURL('image/jpeg', 0.7); pending.shotAt = Date.now();
     $('#pv').innerHTML = `<img class="photo" src="${pending.photo}" alt="剛拍的照片">`;
     const b = $('#stampBtn'); b.disabled = false; b.style.opacity = 1;
   };
@@ -316,34 +438,123 @@ async function verify() {
   const district = districtOf(lat, lng);
   if (x.type === 'spot') { const m = dist(lat, lng, x.lat, x.lng); if (m > SPOT_RADIUS) return toast('你離「' + x.name + '」還有 ' + fmtDist(m) + '，再靠近一點！'); }
   else if (!district) return toast('看起來你不在高雄市內喔');
-  const revisit = !!unlocked(x.id);
-  S.checkins.push({ id: 'c' + Date.now(), target: x.id, type: x.type, lat: +lat.toFixed(5), lng: +lng.toFixed(5), district: district || (x.area || null), time: Date.now(), photo: pending.photo, shop, revisit, test: !!S.test });
-  save(); pending = null;
-  celebrate(x, revisit);
+  ready = { x, lat, lng, district: district || x.area || null, shop, photo: pending.photo };
+  sheet(`<div class="row">${mascot('happy', 70)}<div class="bubble">位置沒問題！<br>按住下面的印章，蓄滿力就蓋下去！</div></div>
+  <div style="display:flex;justify-content:center;padding:10px 0 4px"><button id="hold" class="hold" aria-label="按住蓋章">${stampSvg(x, true, 130, 0)}<svg class="ring" viewBox="0 0 160 160" aria-hidden="true"><circle cx="80" cy="80" r="72" fill="none" stroke="#F1E6D8" stroke-width="10"/><circle class="prog" cx="80" cy="80" r="72" fill="none" stroke="#FF8A65" stroke-width="10" stroke-linecap="round"/></svg></button></div>
+  <div class="muted" style="text-align:center" id="holdtip">按住約 1 秒</div>`);
+  const h = $('#hold'); let tm = null;
+  const startH = (e) => { e.preventDefault(); audioReady(); h.classList.add('charging'); $('#holdtip').textContent = '蓄力中…'; tm = setTimeout(doStamp, 950); };
+  const stopH = () => { if (!tm) return; clearTimeout(tm); tm = null; h.classList.remove('charging'); $('#holdtip').textContent = '要按久一點喔！'; };
+  h.addEventListener('pointerdown', startH); h.addEventListener('pointerup', stopH); h.addEventListener('pointerleave', stopH); h.addEventListener('contextmenu', (e) => e.preventDefault());
+  function doStamp() { tm = null; commit(); }
 }
-function celebrate(x, revisit) {
-  const st = stats();
+function commit() {
+  if (!ready) return;
+  const { x, lat, lng, district, shop, photo } = ready; ready = null; pending = null;
+  const beforeXp = xpInfo(), beforeLit = litDistricts();
+  const revisit = !!unlocked(x.id);
+  const newDistrict = !!(district && !beforeLit[district]);
+  const daily = dailyMatches(x, newDistrict);
+  S.checkins.push({ id: 'c' + Date.now(), target: x.id, type: x.type, lat: +lat.toFixed(5), lng: +lng.toFixed(5), district, time: Date.now(), photo, shop, revisit, daily, test: !!S.test });
+  if (daily) { S.daily.done = true; S.dailyCount++; }
+  const newAch = checkAch();
+  save();
+  thump(); confetti();
+  celebrate(x, { revisit, newDistrict, district, daily, newAch, before: beforeXp });
+}
+function celebrate(x, r) {
+  const st = stats(), xi = xpInfo();
+  const gain = [];
+  gain.push(r.revisit ? '+3 回訪' : '+10 新印章');
+  if (r.newDistrict) gain.push('+15 新區域');
+  if (r.daily) gain.push('+20 神秘卡');
+  if (r.newAch.length) gain.push('+' + r.newAch.length * 30 + ' 成就');
+  const up = xi.lv > r.before.lv;
   sheet(`<div style="position:relative;height:170px;display:flex;justify-content:center;align-items:center"><div class="slam">${stampSvg(x, true, 150, 0)}</div><span style="position:absolute;left:20px;top:4px;font-size:28px;color:#C24A2C;transform:rotate(-12deg)">咚！</span><div style="position:absolute;right:0;bottom:-8px">${mascot('cheer', 86)}</div></div>
-  <div style="font-size:23px;text-align:center">${revisit ? '又見面了！這次存成回憶' : '蓋好章了！' + esc(x.area || '高雄') + '記住你了'}</div>
-  <div class="row"><div class="card" style="flex:1;box-shadow:none;padding:8px 12px"><div class="muted" style="font-size:12px">高雄初章</div><div style="font-size:18px">${st.sp + st.fl} 個印章</div></div><div class="card" style="flex:1;box-shadow:none;padding:8px 12px"><div class="muted" style="font-size:12px">點亮</div><div style="font-size:18px">${st.lit} / 38 區</div></div></div>
-  <div class="row"><button class="btn" onclick="closeSheet();go('home')">放進手帳</button><button class="btn ghost" onclick="closeSheet();go('map')">看地圖</button></div>`);
+  <div style="font-size:23px;text-align:center">${r.revisit ? '又見面了！這次存成回憶' : '蓋好章了！' + esc(r.district || '高雄') + '記住你了'}</div>
+  <div class="row" style="justify-content:center;flex-wrap:wrap;gap:6px">${gain.map((g) => `<span class="tag" style="background:#FFF0C2;border:1.5px solid #4A3428;font-size:14px">${g}</span>`).join('')}</div>
+  ${r.newDistrict ? `<div class="item" style="cursor:default;background:#EAF5FD"><svg width="30" height="22" viewBox="0 0 30 22" aria-hidden="true"><path d="M8 19h15a5 5 0 0 0 0-10 7 7 0 0 0-13-1 5.5 5.5 0 0 0-2 11z" fill="#fff" stroke="#4A3428" stroke-width="2"/></svg><span style="flex:1">${esc(r.district)}區的雲霧散開了！<br><span class="muted" style="font-size:12px">已點亮 ${st.lit} / 38 區</span></span></div>` : ''}
+  ${up ? `<div class="item" style="cursor:default;background:#FFF0C2"><svg width="30" height="22" viewBox="0 0 30 20" aria-hidden="true"><polygon points="3,18 2,5 9,10 15,2 21,10 28,5 27,18" fill="#FFD45C" stroke="#4A3428" stroke-width="2" stroke-linejoin="round"/></svg><span style="flex:1">升級了！Lv.${xi.lv}「${xi.title}」</span></div>` : ''}
+  <div class="row"><button class="btn" onclick="${r.newAch.length ? 'showAch(0)' : "closeSheet();go('home')"}">${r.newAch.length ? '等等，還有驚喜！' : '放進手帳'}</button><button class="btn ghost" onclick="closeSheet();go('map')">看地圖</button></div>`);
+  window._newAch = r.newAch;
   drawState.cards = null; drawState.pick = null; render();
+}
+function showAch(i) {
+  const list = window._newAch || [], a = list[i];
+  if (!a) { closeSheet(); go('home'); return; }
+  confetti(); thump();
+  sheet(`<div style="display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center"><div class="muted">隱藏成就解鎖！</div><div class="slam"><span class="medal on big">★</span></div><div style="font-size:24px">${a.name}</div><div class="muted">${a.desc} · +30 經驗值</div>${mascot('cheer', 90)}</div>
+  <button class="btn" onclick="showAch(${i + 1})">${i + 1 < list.length ? '下一個' : '太棒了'}</button>`);
+}
+
+/* ---------- share card ---------- */
+function loadImg(src) { return new Promise((res) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = src; }); }
+async function shareCard() {
+  toast('蓋蓋正在畫你的成就卡…');
+  try { await document.fonts.ready; } catch (e) {}
+  const W = 1080, H = 1350, c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d'), F = "'Huninn','Noto Sans TC','PingFang TC',sans-serif";
+  g.fillStyle = '#FFF8EC'; g.fillRect(0, 0, W, H);
+  g.fillStyle = '#EAD9C4'; for (let x = 18; x < W; x += 36) for (let y = 18; y < H; y += 36) { g.beginPath(); g.arc(x, y, 2.4, 0, 7); g.fill(); }
+  const box = (x, y, w, h, r, fill) => { g.beginPath(); g.roundRect(x, y + 10, w, h, r); g.fillStyle = '#4A3428'; g.fill(); g.beginPath(); g.roundRect(x, y, w, h, r); g.fillStyle = fill; g.fill(); g.lineWidth = 5; g.strokeStyle = '#4A3428'; g.stroke(); };
+  const st = stats(), xi = xpInfo();
+  g.fillStyle = 'rgba(142,201,242,.8)'; g.save(); g.translate(760, 70); g.rotate(0.08); g.fillRect(0, 0, 220, 46); g.restore();
+  g.fillStyle = '#4A3428'; g.font = '64px ' + F; g.fillText('打卡之王 · 高雄初章', 70, 150);
+  g.font = '40px ' + F; g.fillStyle = '#7A5F50'; g.fillText((S.name || '旅人') + ' · Lv.' + xi.lv + ' ' + xi.title, 70, 215);
+  box(70, 260, 940, 250, 40, '#fff');
+  g.fillStyle = '#4A3428'; g.font = '150px ' + F; g.fillText(String(st.sp + st.fl), 110, 430);
+  const nw = g.measureText(String(st.sp + st.fl)).width;
+  g.font = '44px ' + F; g.fillStyle = '#7A5F50'; g.fillText('/ ' + (SPOTS.length + FLAVORS.length) + ' 個印章', 130 + nw, 430);
+  g.font = '36px ' + F; g.fillText('點亮 ' + st.lit + ' / 38 區 · 成就 ' + S.ach.length + ' / ' + ACH.length, 110, 480);
+  // map
+  const lit = litDistricts(), ms = 1.45, mx = 540, my = 560;
+  g.save(); g.translate(mx, my); g.scale(ms, ms);
+  MAP.d.forEach((d) => { const p = new Path2D(d.path); g.lineWidth = 5; g.strokeStyle = '#4A3428'; g.stroke(p); });
+  MAP.d.forEach((d) => { const p = new Path2D(d.path); const k = lit[d.n] || 0; g.fillStyle = k >= 4 ? '#FF8A65' : k >= 2 ? '#FFB894' : k >= 1 ? '#FFE2A8' : '#E4EAEF'; g.fill(p); g.lineWidth = 1.4; g.strokeStyle = '#fff'; g.stroke(p); });
+  g.restore();
+  // stamps
+  const got = [...SPOTS, ...FLAVORS].filter((x) => unlocked(x.id)).slice(0, 9);
+  got.forEach((x, i) => {
+    const cx = 150 + (i % 3) * 150, cy = 640 + Math.floor(i / 3) * 175, cc = PAL[parseInt(x.id.slice(1), 10) % PAL.length];
+    g.save(); g.translate(cx, cy); g.rotate([-0.1, 0.08, -0.05, 0.1][i % 4]);
+    g.beginPath(); g.arc(0, 0, 62, 0, 7); g.fillStyle = cc[0]; g.fill(); g.lineWidth = 6; g.strokeStyle = cc[1]; g.stroke();
+    g.setLineDash([6, 6]); g.lineWidth = 3; g.beginPath(); g.arc(0, 0, 50, 0, 7); g.stroke(); g.setLineDash([]);
+    g.save(); g.translate(-24, -26); g.scale(2, 2); g.lineWidth = 2; g.lineCap = 'round'; g.lineJoin = 'round'; g.stroke(new Path2D(ICON[x.icon])); g.restore();
+    g.restore(); g.fillStyle = '#4A3428'; g.font = '26px ' + F; g.textAlign = 'center'; g.fillText(x.name.length > 6 ? x.name.slice(0, 6) + '…' : x.name, cx, cy + 96); g.textAlign = 'left';
+  });
+  if (!got.length) { g.fillStyle = '#7A5F50'; g.font = '36px ' + F; g.fillText('冒險才剛開始！', 110, 700); }
+  const mi = await loadImg('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(mascot('cheer', 260).replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" ')));
+  if (mi) g.drawImage(mi, 800, 1080, 230, 230);
+  g.fillStyle = '#4A3428'; g.font = '34px ' + F; g.fillText('把台灣，變成你的收藏冊。', 70, 1230);
+  g.fillStyle = '#7A5F50'; g.font = '28px ' + F; g.fillText(location.protocol.startsWith('http') ? location.host + location.pathname : '打卡之王 朋友版', 70, 1280);
+  const url = c.toDataURL('image/png');
+  sheet(`<div style="font-size:20px">你的成就卡</div><img src="${url}" alt="成就卡" style="width:100%;border-radius:18px;border:2.5px solid #4A3428">
+  <div class="muted">手機上長按圖片就能儲存，或用下面的按鈕分享。</div>
+  <div class="row"><button class="btn" onclick="shareImg()">分享</button><a class="btn ghost" style="text-align:center;text-decoration:none;color:inherit" href="${url}" download="dakawang-card.png">下載</a></div>`);
+  window._card = c;
+}
+function shareImg() {
+  const c = window._card; if (!c) return;
+  c.toBlob(async (b) => {
+    try { const f = new File([b], 'dakawang-card.png', { type: 'image/png' }); if (navigator.canShare && navigator.canShare({ files: [f] })) { await navigator.share({ files: [f], title: '我的打卡之王成就卡' }); return; } } catch (e) { if (e && e.name === 'AbortError') return; }
+    toast('這裡不能直接分享，請長按圖片儲存');
+  }, 'image/png');
 }
 
 /* ---------- settings ---------- */
 function openSettings() {
   sheet(`<div style="font-size:20px">設定</div>
   <label class="item" style="cursor:pointer"><input type="checkbox" ${S.test ? 'checked' : ''} onchange="S.test=this.checked;save();toast(S.test?'測試模式開啟：不檢查距離':'測試模式關閉')"> <span style="flex:1">測試模式<br><span class="muted" style="font-size:12px">人不在現場也能試玩；這些紀錄會標記為測試</span></span></label>
-  <button class="item" onclick="S.name='';save();closeSheet();render()">改暱稱</button>
-  <button class="item" onclick="exportData()">下載備份（含照片）<br><span class="muted" style="font-size:12px">在 Claude 預覽裡無法下載，放到自己的網站後才能用</span></button>
+  <button class="item" onclick="S.name='';save();closeSheet();line=null;render()">改暱稱</button>
+  <button class="item" onclick="exportData()">下載備份（含照片）</button>
   <button class="item" onclick="if(confirmReset())resetAll()">清除所有紀錄</button>
-  <div class="muted" style="font-size:12px">在 Claude 裡預覽時無法使用定位，請開測試模式試玩；要真的出門測試，請把這個網頁放到自己的網站（需要 https）。紀錄只存在這支手機的瀏覽器裡，清除瀏覽器資料或換手機就會不見，記得定期下載備份。景點座標是估計值，正式測試前要實地校正。</div>`);
+  <div class="muted" style="font-size:12px">紀錄只存在這支手機的瀏覽器裡，清除瀏覽器資料或換手機就會不見，記得定期下載備份。景點座標是估計值，正式測試前要實地校正。</div>`);
 }
 let resetArmed = false;
 function confirmReset() { if (resetArmed) return true; resetArmed = true; toast('再按一次就會清除全部紀錄'); setTimeout(() => (resetArmed = false), 3000); return false; }
-function resetAll() { S = { name: '', checkins: [], test: false }; save(); closeSheet(); render(); toast('已清除'); }
+function resetAll() { S = { name: '', checkins: [], test: false, ach: [], daily: null, dailyCount: 0 }; save(); closeSheet(); line = null; render(); toast('已清除'); }
 function exportData() { const b = new Blob([JSON.stringify(S)], { type: 'application/json' }); const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'dakawang-backup.json'; a.click(); }
-function setName() { const v = ($('#nm').value || '').trim(); if (!v) return; S.name = v.slice(0, 12); save(); render(); }
+function setName() { const v = ($('#nm').value || '').trim(); if (!v) return; S.name = v.slice(0, 12); save(); line = null; render(); }
 async function refreshLoc(again) { toast('定位中…'); const p = await locate(); toast(p ? '定位好了（誤差約 ' + Math.round(p.acc) + ' 公尺）' : '拿不到定位，請檢查權限'); if (again) startCheckin(); else render(); }
 
 function render() {
