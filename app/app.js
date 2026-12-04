@@ -1,6 +1,7 @@
 // 打卡之王｜網頁版（第 1 週：登入、取名、主角外觀、蓋蓋毛色）
 import { createClient } from './vendor/supabase.js'; // supabase-js 2.120.0，本地打包
-import { AVATAR_OPTIONS, CAT_COATS, DEFAULT_AVATAR, avatarSVG, catSVG, sceneSVG } from './art.js?v=6';
+import { initPlay, mapScreen, passport, summary, bindNav } from './play.js?v=7';
+import { AVATAR_OPTIONS, CAT_COATS, DEFAULT_AVATAR, avatarSVG, catSVG, sceneSVG } from './art.js?v=7';
 
 const SUPABASE_URL = 'https://whseaukapkpfrctedtkp.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_vM9H0WB66sDVSNHNAe36iQ_R8MjLhVP'; // 公開金鑰，權限由資料庫 RLS 控管
@@ -11,7 +12,7 @@ if (/ Line\//.test(navigator.userAgent) && !new URLSearchParams(location.search)
   const u = new URL(location.href); u.searchParams.set('openExternalBrowser', '1'); location.replace(u.toString());
 }
 const app = document.getElementById('app');
-const APP_VERSION = 'v6';
+const APP_VERSION = 'v7';
 // 信裡連結失敗（過期、或在別的瀏覽器開）時，提示改用驗證碼，並清掉網址上的參數
 const linkErr = (() => {
   const p = new URLSearchParams(location.search), h = new URLSearchParams(location.hash.slice(1));
@@ -27,6 +28,13 @@ const state = { session: null, profile: null, draft: null, step: 0, busy: false,
 
 function render(html) { app.innerHTML = html; }
 function on(sel, ev, fn) { app.querySelectorAll(sel).forEach((el) => el.addEventListener(ev, fn)); }
+
+const NAV = [['home', '首頁', '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>'],
+  ['map', '地圖', '<path d="M9 4l-6 2v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/>'],
+  ['passport', '護照', '<rect x="5" y="3" width="14" height="18" rx="2"/><circle cx="12" cy="11" r="3.2"/><path d="M9 17h6"/>']];
+function nav(cur) {
+  return `<nav class="tabbar" aria-label="主選單">${NAV.map(([id, label, d]) => `<button data-nav="${id}" ${id === cur ? 'aria-current="page"' : ''}><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">${d}</svg><span>${label}</span></button>`).join('')}</nav>`;
+}
 
 // ───────── 開場與登入 ─────────
 function welcome() {
@@ -170,9 +178,9 @@ async function home() {
   const p = state.profile;
   const lines = LINES(p.cat_name);
   render(`<section class="screen">
-    <div class="scene" style="height:calc(100dvh - 290px)">${sceneSVG('sizihwan', '40% 50%')}
+    <div class="scene" style="height:calc(100dvh - 360px)">${sceneSVG('sizihwan', '40% 50%')}
       <div class="stage">
-        <div class="bob"><img src="art/hero-kid.webp?v=6" alt="" class="kid"></div>
+        <div class="bob"><img src="art/hero-kid.webp?v=7" alt="" class="kid"></div>
         <div class="bob" style="animation-delay:.4s">${catSVG(p.cat_coat, 62)}</div>
         <button class="bubble" id="talk">${esc(lines[lineIdx % lines.length])}</button>
       </div>
@@ -183,21 +191,19 @@ async function home() {
     </div>
     <div class="sheet stack">
       <div><div class="muted" style="font-size:13px">早安，${esc(p.display_name)}</div><div class="h2">港都探索度 <span id="pct">…</span></div></div>
-      <div class="card-link"><div>${catSVG(p.cat_coat, 46)}</div><div style="flex:1"><div style="font-size:12px;color:var(--sunset);font-weight:700">${esc(p.cat_name)}還在家</div><div class="t" style="font-size:16px;font-weight:700">打卡和抓貓下週開放</div></div></div>
+      <button class="card-link" id="goMap" style="text-align:left;width:100%"><div>${catSVG(p.cat_coat, 46)}</div><div style="flex:1"><div style="font-size:12px;color:var(--sunset);font-weight:700">${esc(p.cat_name)}在等你出門</div><div class="t" style="font-size:16px;font-weight:700">打開地圖，找附近能打卡的地方</div></div><span aria-hidden="true" style="font-size:20px;color:var(--earth)">›</span></button>
       <div class="stats"><div style="background:#EEF3E6"><b id="nStamps">…</b><span>入境章</span></div><div style="background:#F6EED8"><b id="nPlaces">…</b><span>可收集地點</span></div><div style="background:#E6EEF2"><b id="nDistricts">…</b><span>開放行政區</span></div></div>
-    </div></section>`);
+    </div>
+    ${nav('home')}</section>`);
   on('#talk', 'click', () => { lineIdx++; app.querySelector('#talk').textContent = lines[lineIdx % lines.length]; });
   on('#settings', 'click', settings);
-  if (state.session.user.id === 'preview') return;
+  on('#goMap', 'click', mapScreen);
+  bindNav();
+  if (state.session.user.id === 'preview' && !window.__previewData) return;
   try {
-    const [st, pl, di] = await Promise.all([
-      sb.from('stamps').select('*', { count: 'exact', head: true }),
-      sb.from('places').select('*', { count: 'exact', head: true }),
-      sb.from('districts').select('*', { count: 'exact', head: true }).eq('is_open', true),
-    ]);
+    const sm = await summary();
     const set = (id, v) => { const el = app.querySelector(id); if (el) el.textContent = v; };
-    set('#nStamps', st.count ?? 0); set('#nPlaces', pl.count ?? 0); set('#nDistricts', di.count ?? 0);
-    set('#pct', (pl.count ? Math.round((st.count || 0) / pl.count * 100) : 0) + '%');
+    set('#nStamps', sm.stamped); set('#nPlaces', sm.total); set('#nDistricts', sm.districts); set('#pct', sm.pct + '%');
   } catch { /* 離線時保留「…」 */ }
 }
 
@@ -215,6 +221,7 @@ function settings() {
 }
 
 // ───────── 啟動 ─────────
+initPlay({ sb, state, app, render, on, esc, nav, home: () => home() });
 async function route() {
   if (!state.session) return welcome();
   const { data, error } = await sb.from('profiles').select('id, display_name, avatar, cat_name, cat_coat, xp').eq('id', state.session.user.id).maybeSingle();
@@ -231,12 +238,14 @@ sb.auth.onAuthStateChange((event, session) => {
 });
 // 純畫面預覽（不連資料庫寫入）：#preview-onboarding、#preview-home
 const preview = location.hash.replace('#preview-', '');
-if (['onboarding', 'home'].includes(preview)) {
+if (['onboarding', 'home', 'map', 'passport'].includes(preview)) {
+  try { window.__previewData = await fetch('preview-data.json').then((r) => r.ok ? r.json() : null); } catch {}
+  if (window.__previewData) sb.rpc = async (fn) => ({ data: window.__previewData[fn], error: null });
   state.session = { user: { id: 'preview', email: 'preview@example.com' } };
   state.draft = { display_name: '阿明', avatar: { ...DEFAULT_AVATAR }, cat_name: '蓋蓋', cat_coat: 'orange', home_area: null };
   state.profile = { display_name: '阿明', avatar: { ...DEFAULT_AVATAR }, cat_name: '蓋蓋', cat_coat: 'calico', xp: 0 };
   state.step = Number(new URLSearchParams(location.search).get('step') || 0);
-  preview === 'home' ? home() : onboarding();
+  preview === 'home' ? home() : preview === 'map' ? mapScreen() : preview === 'passport' ? passport() : onboarding();
   throw new Error('preview mode');
 }
 const { data: { session } } = await sb.auth.getSession();

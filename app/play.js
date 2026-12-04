@@ -1,0 +1,317 @@
+// 打卡之王｜地圖、打卡、護照（第 2 週）
+// 座標與距離判斷以伺服器 do_checkin 為準；前端的距離只用來提示。
+import * as L from './vendor/leaflet/leaflet.esm.js?v=7';
+import { catSVG } from './art.js?v=7';
+
+let ctx; // { sb, state, app, render, on, esc, home, nav }
+export function initPlay(c) { ctx = c; }
+
+const KH_CENTER = [22.625, 120.30];
+let places = null;      // places_list 結果
+let districts = null;   // districts_geo 結果
+let lastFix = null;     // { lat, lng, acc, at }
+
+// ───────── 資料 ─────────
+async function loadPlaces(fix) {
+  const { data, error } = await ctx.sb.rpc('places_list', fix ? { p_lat: fix.lat, p_lng: fix.lng } : {});
+  if (error) throw error;
+  places = data;
+  return data;
+}
+async function loadDistricts() {
+  if (districts) return districts;
+  const { data, error } = await ctx.sb.rpc('districts_geo');
+  if (error) throw error;
+  districts = data.map((d) => ({ ...d, geo: JSON.parse(d.geojson) }));
+  return districts;
+}
+export async function summary() {
+  const list = places || await loadPlaces(lastFix);
+  const stamped = list.filter((p) => p.stamped).length;
+  const ds = new Set(list.map((p) => p.district_id));
+  return { stamped, total: list.length, districts: ds.size, pct: list.length ? Math.round(stamped / list.length * 100) : 0 };
+}
+
+// ───────── 定位 ─────────
+// 先拿快速定位，再持續等到精度 ≤ 30m 或 12 秒
+function locate({ wantAcc = 30, timeout = 12000 } = {}) {
+  return new Promise((resolve, reject) => {
+    if (!('geolocation' in navigator)) return reject(new Error('unsupported'));
+    let best = null; let done = false;
+    const finish = (err) => { if (done) return; done = true; navigator.geolocation.clearWatch(id); clearTimeout(t); best ? resolve(best) : reject(err || new Error('timeout')); };
+    const id = navigator.geolocation.watchPosition((pos) => {
+      const fix = { lat: pos.coords.latitude, lng: pos.coords.longitude, acc: Math.round(pos.coords.accuracy), at: Date.now() };
+      if (!best || fix.acc < best.acc) best = fix;
+      lastFix = best;
+      if (best.acc <= wantAcc) finish();
+    }, (err) => finish(err), { enableHighAccuracy: true, maximumAge: 5000, timeout });
+    const t = setTimeout(() => finish(), timeout);
+  });
+}
+const gpsError = (e) => e?.code === 1 ? '需要允許定位才能打卡。到「設定 → Safari → 位置」改成「使用 App 期間」或「詢問」，再回來試一次。'
+  : e?.code === 2 ? '暫時抓不到位置。走到比較空曠的地方再試試。'
+  : e?.message === 'unsupported' ? '這個瀏覽器不支援定位。' : '定位逾時了，再試一次。';
+
+function meters(a, b) {
+  const R = 6371000, r = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * r, dLng = (b.lng - a.lng) * r;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+const fmtDist = (m) => m == null ? '' : m < 1000 ? `${Math.round(m)} 公尺` : `${(m / 1000).toFixed(1)} 公里`;
+
+// ───────── 地圖頁 ─────────
+let map = null;
+export async function mapScreen() {
+  const { render, on, esc, nav } = ctx;
+  render(`<section class="screen map-screen">
+    <div id="map" class="map" role="application" aria-label="高雄地圖"></div>
+    <div class="over pad topbar map-top">
+      <div><div class="h1" style="font-size:26px">港都地圖</div><div class="kicker" id="mapSub">載入中…</div></div>
+      <button class="iconbtn" id="locate" aria-label="定位我">${ICON_LOCATE}</button>
+    </div>
+    <div class="sheet map-sheet" id="drawer"><div class="grab"></div><div id="drawerBody" class="stack"><p class="muted">正在讀取地點…</p></div></div>
+    ${nav('map')}
+  </section>`);
+  bindNav();
+  if (map) { map.remove(); map = null; }
+  map = L.map('map', { zoomControl: false, attributionControl: true }).setView(KH_CENTER, 13);
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+    maxZoom: 19, subdomains: 'abcd',
+    attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> © <a href="https://carto.com/">CARTO</a>',
+  }).addTo(map);
+  map.attributionControl.setPrefix(false);
+
+  try {
+    const [list, ds] = await Promise.all([loadPlaces(lastFix), loadDistricts()]);
+    drawDistricts(ds, list);
+    drawPlaces(list);
+    const s = await summary();
+    const sub = app().querySelector('#mapSub'); if (sub) sub.textContent = `已收集 ${s.stamped} / ${s.total} 個地點`;
+    drawer(list);
+  } catch (e) {
+    app().querySelector('#drawerBody').innerHTML = `<div class="msg err">讀取地點失敗：${esc(e.message)}</div>`;
+  }
+  on('#locate', 'click', () => findMe(true));
+  if (lastFix) showMe(lastFix); else findMe(false);
+}
+const app = () => ctx.app;
+
+function drawDistricts(ds, list) {
+  for (const d of ds) {
+    const n = list.filter((p) => p.district_id === d.id); const got = n.filter((p) => p.stamped).length;
+    const lit = got > 0;
+    L.geoJSON(d.geo, { style: { color: '#7A5A3E', weight: 1.2, opacity: .55, dashArray: '4 4', fillColor: lit ? '#E9C46A' : '#5E8C61', fillOpacity: lit ? .22 : .06 } })
+      .bindTooltip(`${d.name}　${got}/${n.length}`, { sticky: true, className: 'dkw-tip' }).addTo(map);
+  }
+}
+let markers = [];
+function drawPlaces(list) {
+  markers.forEach((m) => m.remove()); markers = [];
+  for (const p of list) {
+    const icon = L.divIcon({ className: '', iconSize: [34, 34], iconAnchor: [17, 17],
+      html: `<div class="pin ${p.stamped ? 'got' : ''} ${p.kind}" aria-hidden="true">${p.stamped ? '印' : p.kind === 'shop' ? '食' : '景'}</div>` });
+    const m = L.marker([p.lat, p.lng], { icon, title: p.name, keyboard: true }).addTo(map);
+    m.on('click', () => placeCard(p));
+    markers.push(m);
+  }
+}
+let meLayer = null;
+function showMe(fix) {
+  if (!map) return;
+  if (meLayer) meLayer.remove();
+  meLayer = L.layerGroup([
+    L.circle([fix.lat, fix.lng], { radius: fix.acc, color: '#3B82C4', weight: 1, fillOpacity: .08 }),
+    L.circleMarker([fix.lat, fix.lng], { radius: 7, color: '#fff', weight: 3, fillColor: '#3B82C4', fillOpacity: 1 }),
+  ]).addTo(map);
+}
+async function findMe(pan) {
+  const btn = app().querySelector('#locate'); btn?.classList.add('busy');
+  try {
+    const fix = await locate({ wantAcc: 50, timeout: 8000 });
+    showMe(fix);
+    if (pan) map.setView([fix.lat, fix.lng], 16);
+    const list = await loadPlaces(fix);
+    drawer(list);
+  } catch (e) {
+    if (pan) toast(gpsError(e));
+  } finally { btn?.classList.remove('busy'); }
+}
+
+function drawer(list) {
+  const { esc } = ctx;
+  const body = app().querySelector('#drawerBody'); if (!body) return;
+  const near = lastFix ? list.slice(0, 6) : list.filter((p) => !p.stamped).slice(0, 6);
+  body.innerHTML = `
+    <div class="row" style="justify-content:space-between;align-items:baseline">
+      <div class="h2" style="font-size:20px">${lastFix ? '你附近' : '還沒去過'}</div>
+      ${lastFix ? `<span class="note">定位精度 ±${lastFix.acc} 公尺</span>` : `<button class="linkbtn" id="useGps">開啟定位看附近</button>`}
+    </div>
+    <ul class="placelist">${near.map((p) => `
+      <li><button class="placerow" data-id="${p.id}">
+        <span class="pin small ${p.stamped ? 'got' : ''} ${p.kind}" aria-hidden="true">${p.stamped ? '印' : p.kind === 'shop' ? '食' : '景'}</span>
+        <span style="flex:1;min-width:0"><b>${esc(p.name)}</b><span class="note">${esc(p.district_name)}${p.distance_m != null ? '・' + fmtDist(p.distance_m) : ''}</span></span>
+        ${p.distance_m != null && p.distance_m <= p.radius_m + 40 ? '<span class="tag">可打卡</span>' : p.stamped ? '<span class="tag done">已收集</span>' : ''}
+      </button></li>`).join('')}</ul>`;
+  body.querySelectorAll('.placerow').forEach((b) => b.addEventListener('click', () => placeCard(list.find((p) => p.id === b.dataset.id))));
+  body.querySelector('#useGps')?.addEventListener('click', () => findMe(true));
+}
+
+// ───────── 地點卡與打卡 ─────────
+function placeCard(p) {
+  const { esc } = ctx;
+  if (map) map.setView([p.lat, p.lng], Math.max(map.getZoom(), 16));
+  const d = lastFix ? meters(lastFix, p) : null;
+  const inRange = d != null && d <= p.radius_m + Math.min(lastFix.acc, 40);
+  const body = app().querySelector('#drawerBody');
+  body.innerHTML = `
+    <div class="row" style="justify-content:space-between"><button class="linkbtn" id="back">← 回列表</button>${p.stamped ? '<span class="tag done">已收集</span>' : ''}</div>
+    <div><div class="kicker">${esc(p.district_name)}・${p.kind === 'shop' ? '名店' : '景點'}</div><div class="h2">${esc(p.name)}</div></div>
+    ${p.status !== '正常' ? `<div class="msg">這個地點目前標記為「${esc(p.status)}」，現場狀況可能和資料不同。</div>` : ''}
+    <p class="muted" style="margin:0">${d == null ? '開啟定位後，走到 ' + p.radius_m + ' 公尺內就能打卡。' : inRange ? '你已經在範圍內了，可以打卡！' : `距離約 ${fmtDist(d)}，走到 ${p.radius_m} 公尺內就能打卡。`}</p>
+    <label class="photo-pick" for="photo"><span id="photoLabel">📷 拍一張照片（可略過）</span><input id="photo" type="file" accept="image/*" capture="environment" hidden></label>
+    <button class="btn btn-primary" id="doCheck">${p.stamped ? '再來一次（+5）' : '打卡蓋章'}</button>
+    <p class="note" style="margin:0">照片只有你自己看得到，上傳前會移除拍攝位置等個人資訊。</p>`;
+  let photo = null;
+  body.querySelector('#back').addEventListener('click', () => drawer(places));
+  body.querySelector('#photo').addEventListener('change', (e) => {
+    photo = e.target.files?.[0] || null;
+    body.querySelector('#photoLabel').textContent = photo ? '📷 已選好照片（點一下可換）' : '📷 拍一張照片（可略過）';
+  });
+  body.querySelector('#doCheck').addEventListener('click', () => checkin(p, photo));
+}
+
+async function checkin(p, photoFile) {
+  const { sb, state } = ctx;
+  const btn = app().querySelector('#doCheck');
+  const busy = (t) => { if (btn) { btn.disabled = true; btn.textContent = t; } };
+  const reset = () => { if (btn) { btn.disabled = false; btn.textContent = p.stamped ? '再來一次（+5）' : '打卡蓋章'; } };
+  try {
+    busy('定位中…');
+    const fix = await locate({ wantAcc: 30, timeout: 12000 });
+    showMe(fix);
+    const d = meters(fix, p);
+    if (fix.acc > 100) { reset(); return toast(`定位不夠準（±${fix.acc} 公尺）。到比較空曠的地方再試一次。`); }
+    if (d > p.radius_m + Math.min(fix.acc, 40)) { reset(); return toast(`還差一點！你離${p.name}大約 ${fmtDist(d)}，走到 ${p.radius_m} 公尺內再打卡。`); }
+    let path = null;
+    if (photoFile) {
+      busy('處理照片…');
+      const blob = await cleanPhoto(photoFile);
+      path = `${state.session.user.id}/${new Date().toISOString().slice(0, 10)}-${crypto.randomUUID()}.jpg`;
+      busy('上傳照片…');
+      const up = await sb.storage.from('checkins').upload(path, blob, { contentType: 'image/jpeg', upsert: false });
+      if (up.error) { path = null; toast('照片上傳失敗，先幫你打卡，照片之後再補。'); }
+    }
+    busy('蓋章中…');
+    const { data, error } = await sb.rpc('do_checkin', { p_place: p.id, p_lat: fix.lat, p_lng: fix.lng, p_accuracy: fix.acc, p_photo: path });
+    if (error) throw error;
+    if (!data.ok) { reset(); return toast(REJECT[data.code]?.(data, p) || '打卡沒有成功，再試一次。'); }
+    places = null; await loadPlaces(fix);
+    state.profile.xp = (state.profile.xp || 0) + data.xp;
+    stampRitual(p, data, path ? URL.createObjectURL(photoFile) : null);
+  } catch (e) {
+    reset(); toast(e?.code != null && e.code <= 3 ? gpsError(e) : '打卡失敗：' + (e.message || e));
+  }
+}
+const REJECT = {
+  too_far: (r, p) => `還差一點！伺服器量到你離${p.name}約 ${r.distance} 公尺，要在 ${r.allow} 公尺內。`,
+  gps_inaccurate: (r) => `定位不夠準（±${Math.round(r.accuracy)} 公尺），到空曠處再試。`,
+  too_soon: () => '這裡剛剛打過卡了，6 小時後可以再來。',
+  review: () => '這次移動速度有點快，打卡先送審，確認後會補上章。',
+  no_place: () => '這個地點暫時無法打卡。',
+  no_profile: () => '請先完成建立角色。',
+  bad_location: () => '位置資料怪怪的，重新定位再試一次。',
+};
+
+// 用 canvas 重畫一次：縮到 1600px、轉 JPEG，原檔的 EXIF（含 GPS）就不會被帶上去
+async function cleanPhoto(file) {
+  const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => null);
+  const src = bmp || await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(file); });
+  const w0 = src.width, h0 = src.height, k = Math.min(1, 1600 / Math.max(w0, h0));
+  const c = document.createElement('canvas'); c.width = Math.round(w0 * k); c.height = Math.round(h0 * k);
+  c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
+  return await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.82));
+}
+
+// ───────── 蓋章儀式 ─────────
+// 名稱排在章中央：6 字內一行，較長的拆兩行，字級跟著縮，不壓到外圈文字
+function stampName(name) {
+  const t = ctx.esc;
+  const n = [...name.replace(/\s+/g, '')];
+  if (n.length <= 6) { const fs = Math.min(30, Math.floor(118 / n.length)); return `<text x="100" y="${100 + fs * 0.35}" text-anchor="middle" font-size="${fs}" font-weight="700" fill="currentColor">${t(n.join(''))}</text>`; }
+  const half = Math.ceil(n.length / 2), a = n.slice(0, half).join(''), b = n.slice(half).join('');
+  const fs = Math.min(24, Math.floor(108 / half));
+  return `<text text-anchor="middle" font-size="${fs}" font-weight="700" fill="currentColor"><tspan x="100" y="${98 - fs * 0.15}">${t(a)}</tspan><tspan x="100" y="${98 + fs * 0.95}">${t(b)}</tspan></text>`;
+}
+function stampRitual(p, r, photoUrl) {
+  const { esc, state } = ctx;
+  const date = new Date().toLocaleDateString('zh-TW', { year: 'numeric', month: '2-digit', day: '2-digit' });
+  const el = document.createElement('div');
+  el.className = 'ritual'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', '打卡成功');
+  el.innerHTML = `
+    <div class="ritual-card">
+      ${photoUrl ? `<img class="ritual-photo" src="${photoUrl}" alt="你拍的照片">` : ''}
+      <div class="stamp ${p.kind}" aria-hidden="true">
+        <svg viewBox="0 0 200 200" width="180" height="180">
+          <defs><path id="arc" d="M100,100 m-74,0 a74,74 0 1,1 148,0 a74,74 0 1,1 -148,0"/></defs>
+          <circle cx="100" cy="100" r="92" fill="none" stroke="currentColor" stroke-width="6"/>
+          <circle cx="100" cy="100" r="80" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="3 4"/>
+          <text font-size="17" letter-spacing="3" fill="currentColor"><textPath href="#arc" startOffset="4%">高雄・港都篇・${esc(p.district_name)}・打卡之王</textPath></text>
+          ${stampName(p.name)}
+          <text x="100" y="146" text-anchor="middle" font-size="13" fill="currentColor">${date}</text>
+        </svg>
+      </div>
+      <div class="h2" style="text-align:center">${r.first ? '入境成功！' : '又來玩了！'}</div>
+      <p class="muted" style="text-align:center;margin:0">${r.first ? `收集到「${esc(p.name)}」` : `${esc(p.name)} 再訪`}　<b style="color:var(--sunset)">+${r.xp} 經驗</b></p>
+      <div class="ritual-prog"><span>${esc(p.district_name)}</span><div class="bar"><i style="width:${Math.round(r.district_stamps / Math.max(r.district_total, 1) * 100)}%"></i></div><span>${r.district_stamps}/${r.district_total}</span></div>
+      <div class="row" style="gap:10px;align-items:center;justify-content:center">${catSVG(state.profile.cat_coat, 54)}<div class="bubble" style="max-width:220px">${r.first ? `${esc(state.profile.cat_name)}：哇，新的章！` : `${esc(state.profile.cat_name)}：這裡你很熟了嘛。`}</div></div>
+      <button class="btn btn-primary" id="ritualOk">收進護照</button>
+    </div>`;
+  document.body.appendChild(el);
+  navigator.vibrate?.(40);
+  el.querySelector('#ritualOk').focus();
+  el.querySelector('#ritualOk').addEventListener('click', () => { el.remove(); mapScreen(); });
+}
+
+// ───────── 護照頁 ─────────
+export async function passport() {
+  const { render, esc, nav } = ctx;
+  render(`<section class="screen pad stack passport">
+    <div><div class="kicker">高雄・港都篇</div><h1 class="h1" style="font-size:30px">我的護照</h1></div>
+    <div id="pp"><p class="muted">翻開護照中…</p></div>
+    <div style="height:90px"></div>
+    ${nav('passport')}
+  </section>`);
+  bindNav();
+  try {
+    const [list, ds] = await Promise.all([places ? Promise.resolve(places) : loadPlaces(lastFix), loadDistricts()]);
+    const s = await summary();
+    app().querySelector('#pp').innerHTML = `
+      <div class="stats" style="margin-bottom:14px"><div style="background:#F6EED8"><b>${s.stamped}</b><span>入境章</span></div><div style="background:#EEF3E6"><b>${s.pct}%</b><span>港都探索度</span></div><div style="background:#E6EEF2"><b>${ds.filter((d) => list.some((p) => p.district_id === d.id && p.stamped)).length}/${ds.length}</b><span>點亮的區</span></div></div>
+      ${ds.map((d) => {
+        const ps = list.filter((p) => p.district_id === d.id); const got = ps.filter((p) => p.stamped).length;
+        return `<article class="page ${got ? 'lit' : ''}">
+          <header class="row" style="justify-content:space-between;align-items:baseline"><h2 class="h2" style="font-size:20px">${esc(d.name)}</h2><span class="note">${got}/${ps.length}</span></header>
+          ${d.tagline ? `<p class="note" style="margin:2px 0 10px">${esc(d.tagline)}</p>` : ''}
+          ${ps.length ? `<div class="slots">${ps.map((p) => `<div class="slot ${p.stamped ? 'got' : ''}"><span class="ink">${p.stamped ? '印' : ''}</span><span class="nm">${esc(p.name)}</span></div>`).join('')}</div>` : '<p class="note">這一區的地點整理中。</p>'}
+        </article>`;
+      }).join('')}`;
+  } catch (e) {
+    app().querySelector('#pp').innerHTML = `<div class="msg err">讀取失敗：${esc(e.message)}</div>`;
+  }
+}
+
+// ───────── 共用 ─────────
+export function bindNav() {
+  ctx.app.querySelectorAll('[data-nav]').forEach((b) => b.addEventListener('click', () => {
+    const t = b.dataset.nav;
+    if (t !== 'map' && map) { map.remove(); map = null; }
+    t === 'home' ? ctx.home() : t === 'map' ? mapScreen() : passport();
+  }));
+}
+export function toast(text) {
+  document.querySelector('.toast')?.remove();
+  const t = document.createElement('div'); t.className = 'toast'; t.setAttribute('role', 'status'); t.textContent = text;
+  document.body.appendChild(t); setTimeout(() => t.remove(), 5200);
+}
+const ICON_LOCATE = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#7A5A3E" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>';
