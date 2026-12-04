@@ -4,11 +4,15 @@ import { AVATAR_OPTIONS, CAT_COATS, DEFAULT_AVATAR, avatarSVG, catSVG, sceneSVG 
 
 const SUPABASE_URL = 'https://whseaukapkpfrctedtkp.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_vM9H0WB66sDVSNHNAe36iQ_R8MjLhVP'; // 公開金鑰，權限由資料庫 RLS 控管
-const sb = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, detectSessionInUrl: true, flowType: 'pkce' } });
+const sb = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, detectSessionInUrl: true, flowType: 'implicit' } });
 
+// 在 LINE 內建瀏覽器打開時，改用手機預設瀏覽器（LINE 內無法加入主畫面，登入也容易斷）
+if (/ Line\//.test(navigator.userAgent) && !new URLSearchParams(location.search).has('openExternalBrowser')) {
+  const u = new URL(location.href); u.searchParams.set('openExternalBrowser', '1'); location.replace(u.toString());
+}
 const app = document.getElementById('app');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const redirectTo = location.origin + location.pathname;
+const redirectTo = location.origin + location.pathname; // 不帶 openExternalBrowser 等參數
 
 const state = { session: null, profile: null, draft: null, step: 0, msg: null, busy: false };
 
@@ -33,10 +37,21 @@ function welcome() {
 
 function login() {
   const m = state.msg;
+  const sent = state.sentTo;
   render(`<section class="screen">
     <div class="scene" style="height:62dvh">${sceneSVG()}</div>
     <div class="over pad"><div class="kicker">打卡之王</div><h1 class="h1">登入</h1></div>
     <div class="sheet stack">
+      ${sent ? `
+      <h2 class="h2" style="font-size:22px">輸入信裡的驗證碼</h2>
+      <p class="muted" style="margin:0">已寄到 ${esc(sent)}。在信裡找 6 位數驗證碼，填在下面；或直接點信裡的連結也可以。</p>
+      <form id="codeForm" class="stack" novalidate>
+        <label for="code" class="sr">驗證碼</label>
+        <input id="code" class="field" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="123456" style="font-size:22px;letter-spacing:6px;text-align:center">
+        <button class="btn btn-primary" type="submit" ${state.busy ? 'disabled' : ''}>${state.busy ? '確認中…' : '登入'}</button>
+      </form>
+      ${m ? `<div class="msg ${m.err ? 'err' : ''}" role="status">${esc(m.text)}</div>` : ''}
+      <button class="btn btn-ghost" id="again">換一個 Email／重新寄送</button>` : `
       <button class="btn btn-line" disabled aria-describedby="soon">用 LINE 登入</button>
       <button class="btn btn-google" disabled aria-describedby="soon">用 Google 登入</button>
       <p class="note" id="soon" style="margin:-4px 0 0">LINE 與 Google 登入設定中，很快開放。</p>
@@ -44,10 +59,10 @@ function login() {
       <form id="emailForm" class="stack" novalidate>
         <label for="email" class="sr">Email</label>
         <input id="email" class="field" type="email" inputmode="email" autocomplete="email" placeholder="you@example.com" required>
-        <button class="btn btn-primary" type="submit" ${state.busy ? 'disabled' : ''}>${state.busy ? '寄送中…' : '寄登入連結給我'}</button>
+        <button class="btn btn-primary" type="submit" ${state.busy ? 'disabled' : ''}>${state.busy ? '寄送中…' : '寄驗證碼給我'}</button>
       </form>
       ${m ? `<div class="msg ${m.err ? 'err' : ''}" role="status">${esc(m.text)}</div>` : ''}
-      <p class="note">不用設密碼：我們會寄一封信，點信裡的連結就登入了。登入即表示你同意使用條款與隱私權政策（上線前公布）。</p>
+      <p class="note">不用設密碼：我們會寄一封有驗證碼的信。登入即表示你同意使用條款與隱私權政策（上線前公布）。</p>`}
     </div></section>`);
   on('#emailForm', 'submit', async (e) => {
     e.preventDefault();
@@ -56,9 +71,20 @@ function login() {
     state.busy = true; state.msg = null; login();
     const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: redirectTo } });
     state.busy = false;
-    state.msg = error ? { err: true, text: '寄送失敗：' + error.message } : { text: `登入連結已寄到 ${email}，請到信箱點連結（用同一支手機開最順）。` };
-    login();
+    if (error) { state.msg = { err: true, text: /rate|seconds/i.test(error.message) ? '寄太多次了，請過一兩分鐘再試。' : '寄送失敗：' + error.message }; return login(); }
+    state.sentTo = email; state.msg = null; login();
   });
+  on('#codeForm', 'submit', async (e) => {
+    e.preventDefault();
+    const token = app.querySelector('#code').value.replace(/\s/g, '');
+    if (!/^\d{6,10}$/.test(token)) { state.msg = { err: true, text: '驗證碼是信裡的那串數字。' }; return login(); }
+    state.busy = true; state.msg = null; login();
+    const { data, error } = await sb.auth.verifyOtp({ email: state.sentTo, token, type: 'email' });
+    state.busy = false;
+    if (error) { state.msg = { err: true, text: '驗證碼不對或已過期，請重新寄送一次。' }; return login(); }
+    state.session = data.session; state.sentTo = null; route();
+  });
+  on('#again', 'click', () => { state.sentTo = null; state.msg = null; login(); });
 }
 
 // ───────── 第一次登入：建立角色 ─────────
