@@ -1,6 +1,6 @@
 // 打卡之王｜網頁版（第 1 週：登入、取名、主角外觀、蓋蓋毛色）
 import { createClient } from './vendor/supabase.js'; // supabase-js 2.120.0，本地打包
-import { AVATAR_OPTIONS, CAT_COATS, DEFAULT_AVATAR, avatarSVG, catSVG, sceneSVG } from './art.js?v=4';
+import { AVATAR_OPTIONS, CAT_COATS, DEFAULT_AVATAR, avatarSVG, catSVG, sceneSVG } from './art.js?v=5';
 
 const SUPABASE_URL = 'https://whseaukapkpfrctedtkp.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_vM9H0WB66sDVSNHNAe36iQ_R8MjLhVP'; // 公開金鑰，權限由資料庫 RLS 控管
@@ -11,7 +11,7 @@ if (/ Line\//.test(navigator.userAgent) && !new URLSearchParams(location.search)
   const u = new URL(location.href); u.searchParams.set('openExternalBrowser', '1'); location.replace(u.toString());
 }
 const app = document.getElementById('app');
-const APP_VERSION = 'v4';
+const APP_VERSION = 'v5';
 // 信裡連結失敗（過期、或在別的瀏覽器開）時，提示改用驗證碼，並清掉網址上的參數
 const linkErr = (() => {
   const p = new URLSearchParams(location.search), h = new URLSearchParams(location.hash.slice(1));
@@ -176,7 +176,7 @@ async function home() {
       <button class="iconbtn" id="settings" aria-label="設定"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#7A5A3E" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg></button>
     </div>
     <div class="over" style="display:flex;align-items:flex-end;gap:2px;margin:300px 0 0 22px">
-      <div class="bob"><img src="art/hero-kid.webp?v=4" alt="" style="width:74px;height:auto;display:block"></div><div class="bob" style="animation-delay:.4s">${catSVG(p.cat_coat, 72)}</div>
+      <div class="bob"><img src="art/hero-kid.webp?v=5" alt="" style="width:74px;height:auto;display:block"></div><div class="bob" style="animation-delay:.4s">${catSVG(p.cat_coat, 72)}</div>
       <button class="bubble" id="talk" style="margin:0 12px 50px 6px">${esc(lines[lineIdx % lines.length])}</button>
     </div>
     <div class="sheet stack">

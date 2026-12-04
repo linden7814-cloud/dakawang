@@ -71,3 +71,39 @@ button { cursor: pointer; }
 .scene-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
 .scene-fade { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(251,246,234,.82) 0%, rgba(251,246,234,0) 34%, rgba(251,246,234,0) 70%, rgba(251,246,234,.6) 100%); pointer-events: none; }
 .cat img { margin: 0 auto; }
+
+/* ───────── v5 融合：讓 UI 像畫在同一張水彩紙上 ───────── */
+:root {
+  --paper-tex: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .48 0 0 0 0 .36 0 0 0 0 .24 0 0 0 .09 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  --wash: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='200'%3E%3Cfilter id='w'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.012 .03' numOctaves='2' seed='4'/%3E%3CfeColorMatrix values='0 0 0 0 .85 0 0 0 0 .72 0 0 0 0 .5 0 0 0 .22 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23w)'/%3E%3C/svg%3E");
+  --torn: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 24' preserveAspectRatio='none'%3E%3Cpath d='M0 14 C20 9 34 16 52 12 S88 6 104 11 140 16 160 10 196 5 214 12 250 17 268 11 302 6 322 12 360 16 378 10 396 9 400 11 V24 H0Z' fill='black'/%3E%3C/svg%3E");
+}
+body { background: #EFE7D6 var(--paper-tex); }
+/* 插畫：統一色調，底部用暈染融進紙面，不再有硬邊 */
+.scene-img { filter: saturate(.9) sepia(.06) contrast(.98); }
+.scene-fade { background:
+  linear-gradient(180deg, rgba(251,246,234,.72) 0%, rgba(251,246,234,.25) 16%, rgba(251,246,234,0) 30%),
+  linear-gradient(0deg, #FBF6EA 0%, rgba(251,246,234,.8) 5%, rgba(251,246,234,0) 18%); }
+/* 底部紙張：撕紙邊、紙紋、水彩暈，取代平面圓角卡片 */
+.sheet { background: var(--cream) var(--paper-tex); border-radius: 0; box-shadow: none; padding-top: 18px; }
+.sheet::before { content: ''; position: absolute; left: 0; right: 0; top: -22px; height: 24px; background: var(--cream) var(--paper-tex); -webkit-mask: var(--torn) 0 0/100% 100%; mask: var(--torn) 0 0/100% 100%; }
+.sheet::after { content: ''; position: absolute; inset: 0; background: var(--wash) 0 0/100% 180px no-repeat; opacity: .6; pointer-events: none; }
+.sheet > * { position: relative; z-index: 1; }
+/* 角色：落地陰影＋同樣的色調，像站在畫裡 */
+.bob img { filter: saturate(.92) sepia(.08) drop-shadow(0 2px 1px rgba(70,50,30,.25)); }
+.bob { position: relative; }
+.bob::after { content: ''; position: absolute; left: 12%; right: 12%; bottom: -3px; height: 9px; border-radius: 50%; background: radial-gradient(rgba(60,45,30,.35), rgba(60,45,30,0) 70%); z-index: -1; }
+/* 對話泡泡：紙片＋手繪墨線 */
+.bubble { background: var(--paper) var(--paper-tex); border: 1.5px solid rgba(91,70,50,.55); border-radius: 18px 16px 18px 6px / 16px 18px 14px 6px; box-shadow: 2px 3px 0 rgba(122,90,62,.18); color: var(--ink); }
+/* 按鈕：水彩色塊＋輕微手繪框，壓下有蓋章感 */
+.btn-primary { background: var(--sunset) var(--paper-tex); border: 1.5px solid rgba(110,50,25,.45); border-radius: 16px 14px 16px 15px / 15px 16px 14px 16px; box-shadow: 0 3px 0 var(--sunset-deep), inset 0 -6px 12px rgba(150,60,30,.18); font-family: var(--title); font-size: 18px; letter-spacing: 2px; }
+.btn-ghost, .btn-google, .btn-line { border-radius: 16px 14px 16px 15px / 15px 16px 14px 16px; }
+/* 卡片與數據格：紙片＋虛線縫線，像貼在手帳上 */
+.card-link { background: #F8EAD9 var(--paper-tex); border: 1.5px dashed rgba(122,90,62,.35); border-radius: 14px 18px 16px 14px; }
+.stats div { background-image: var(--paper-tex) !important; border: 1px solid rgba(122,90,62,.18); border-radius: 12px 14px 11px 13px; }
+.stats b { font-family: var(--title); font-size: 20px; }
+.cat { background: var(--paper) var(--paper-tex); border-radius: 16px 18px 15px 17px; }
+.field { background: var(--paper) var(--paper-tex); border-radius: 14px 16px 15px 14px; }
+/* 標題：墨色略帶暈 */
+.h1 { text-shadow: 0 1px 0 rgba(251,246,234,.9), 0 0 14px rgba(251,246,234,.8); color: #3A3326; }
+.kicker { color: #5C5240; }
