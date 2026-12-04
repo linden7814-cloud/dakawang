@@ -1,0 +1,211 @@
+// 打卡之王｜網頁版（第 1 週：登入、取名、主角外觀、蓋蓋毛色）
+import { createClient } from './vendor/supabase.js'; // supabase-js 2.120.0，本地打包
+import { AVATAR_OPTIONS, CAT_COATS, DEFAULT_AVATAR, avatarSVG, catSVG, sceneSVG } from './art.js';
+
+const SUPABASE_URL = 'https://whseaukapkpfrctedtkp.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_vM9H0WB66sDVSNHNAe36iQ_R8MjLhVP'; // 公開金鑰，權限由資料庫 RLS 控管
+const sb = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, detectSessionInUrl: true, flowType: 'pkce' } });
+
+const app = document.getElementById('app');
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const redirectTo = location.origin + location.pathname;
+
+const state = { session: null, profile: null, draft: null, step: 0, msg: null, busy: false };
+
+function render(html) { app.innerHTML = html; }
+function on(sel, ev, fn) { app.querySelectorAll(sel).forEach((el) => el.addEventListener(ev, fn)); }
+
+// ───────── 開場與登入 ─────────
+function welcome() {
+  render(`<section class="screen">
+    <div class="scene" style="height:72dvh">${sceneSVG()}</div>
+    <div class="over pad"><div class="kicker">高雄・港都篇</div><h1 class="h1">打卡之王</h1>
+      <p class="muted" style="color:#46606C;margin:4px 0 0">把你生活的城市，變成一本收集冊。</p></div>
+    <div class="over" style="display:flex;justify-content:center;align-items:flex-end;gap:0;margin-top:150px">
+      <div class="bob">${avatarSVG(DEFAULT_AVATAR, 110)}</div><div class="bob" style="animation-delay:.4s">${catSVG('orange', 86)}</div></div>
+    <div class="sheet stack">
+      <h2 class="h2">一起去點亮高雄</h2>
+      <p class="muted" style="margin:0">去玩、去吃、拍照打卡，每個地方都會在你的護照上留下一枚章。你的貓蓋蓋也會偷偷跑去景點，等你去把牠抓回來。</p>
+      <button class="btn btn-primary" id="go">開始冒險</button>
+    </div></section>`);
+  on('#go', 'click', login);
+}
+
+function login() {
+  const m = state.msg;
+  render(`<section class="screen">
+    <div class="scene" style="height:62dvh">${sceneSVG()}</div>
+    <div class="over pad"><div class="kicker">打卡之王</div><h1 class="h1">登入</h1></div>
+    <div class="sheet stack">
+      <button class="btn btn-line" disabled aria-describedby="soon">用 LINE 登入</button>
+      <button class="btn btn-google" disabled aria-describedby="soon">用 Google 登入</button>
+      <p class="note" id="soon" style="margin:-4px 0 0">LINE 與 Google 登入設定中，很快開放。</p>
+      <div class="divider">或用 Email</div>
+      <form id="emailForm" class="stack" novalidate>
+        <label for="email" class="sr">Email</label>
+        <input id="email" class="field" type="email" inputmode="email" autocomplete="email" placeholder="you@example.com" required>
+        <button class="btn btn-primary" type="submit" ${state.busy ? 'disabled' : ''}>${state.busy ? '寄送中…' : '寄登入連結給我'}</button>
+      </form>
+      ${m ? `<div class="msg ${m.err ? 'err' : ''}" role="status">${esc(m.text)}</div>` : ''}
+      <p class="note">不用設密碼：我們會寄一封信，點信裡的連結就登入了。登入即表示你同意使用條款與隱私權政策（上線前公布）。</p>
+    </div></section>`);
+  on('#emailForm', 'submit', async (e) => {
+    e.preventDefault();
+    const email = app.querySelector('#email').value.trim();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { state.msg = { err: true, text: 'Email 格式好像不太對，再檢查一下。' }; return login(); }
+    state.busy = true; state.msg = null; login();
+    const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: redirectTo } });
+    state.busy = false;
+    state.msg = error ? { err: true, text: '寄送失敗：' + error.message } : { text: `登入連結已寄到 ${email}，請到信箱點連結（用同一支手機開最順）。` };
+    login();
+  });
+}
+
+// ───────── 第一次登入：建立角色 ─────────
+const STEPS = ['名字', '主角', '蓋蓋', '常去的地方'];
+
+function onboarding() {
+  const d = state.draft;
+  const bar = `<div class="steps" aria-label="第 ${state.step + 1} 步，共 ${STEPS.length} 步">${STEPS.map((_, i) => `<span class="${i <= state.step ? 'on' : ''}"></span>`).join('')}</div>`;
+  let body = '';
+  if (state.step === 0) {
+    body = `<h2 class="h2">旅人，你叫什麼名字？</h2>
+      <p class="muted">會顯示在你的護照、排行榜和分享卡上，之後可以改。</p>
+      <label for="name" class="sr">名字</label>
+      <input id="name" class="field" maxlength="20" autocomplete="nickname" value="${esc(d.display_name)}" placeholder="例如：阿明">`;
+  } else if (state.step === 1) {
+    const group = (key, label) => `<div class="opt-label">${label}</div><div class="chips" role="group" aria-label="${label}">${AVATAR_OPTIONS[key].map((o) =>
+      `<button class="chip" data-k="${key}" data-v="${o.id}" aria-pressed="${d.avatar[key] === o.id}">${o.color ? `<span class="dot" style="background:${o.color}"></span>` : ''}${o.label}</button>`).join('')}</div>`;
+    body = `<h2 class="h2">捏一下你的樣子</h2>
+      <div class="preview">${avatarSVG(d.avatar, 150)}</div>
+      ${group('skin', '膚色')}${group('hair', '髮型')}${group('hat', '帽子')}${group('pack', '背包')}`;
+  } else if (state.step === 2) {
+    body = `<h2 class="h2">這是你的貓</h2>
+      <p class="muted">牠會陪你冒險，也會偷偷跑去景點等你去抓。選一個毛色，再取個名字吧。</p>
+      <div class="cats" role="group" aria-label="毛色">${CAT_COATS.map((c) =>
+        `<button class="cat" data-coat="${c.id}" aria-pressed="${d.cat_coat === c.id}">${catSVG(c.id, 84)}<span style="font-size:14px">${c.label}</span></button>`).join('')}</div>
+      <label for="catname" class="opt-label" style="display:block">牠的名字</label>
+      <input id="catname" class="field" maxlength="12" value="${esc(d.cat_name)}">`;
+  } else {
+    body = `<h2 class="h2">你平常在哪附近活動？</h2>
+      <p class="muted">蓋蓋只會跑去你常活動範圍 3～5 公里內的景點。我們只記到約 500 公尺的範圍，不會記你的確切位置，也不會公開。</p>
+      ${d.home_area ? `<div class="msg" role="status">已記下大概的範圍 ✓</div>` : ''}
+      <button class="btn btn-ghost" id="locate">用目前位置當常活動範圍</button>
+      <p class="note">也可以先跳過，之後在設定裡再填。</p>`;
+  }
+  const m = state.msg;
+  render(`<section class="screen"><div class="pad" style="flex:1;display:flex;flex-direction:column;gap:10px;padding-bottom:120px">
+      ${bar}${body}${m ? `<div class="msg ${m.err ? 'err' : ''}" role="status">${esc(m.text)}</div>` : ''}</div>
+    <div class="sheet row" style="position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:100%;max-width:480px">
+      ${state.step > 0 ? '<button class="btn btn-ghost" id="back" style="flex:1">上一步</button>' : ''}
+      <button class="btn btn-primary" id="next" style="flex:2" ${state.busy ? 'disabled' : ''}>${state.step === STEPS.length - 1 ? (state.busy ? '建立中…' : (d.home_area ? '完成，出發！' : '先跳過，出發！')) : '下一步'}</button>
+    </div></section>`);
+
+  on('#name', 'input', (e) => { d.display_name = e.target.value; });
+  on('#catname', 'input', (e) => { d.cat_name = e.target.value; });
+  on('.chip', 'click', (e) => { const b = e.currentTarget; d.avatar[b.dataset.k] = b.dataset.v; onboarding(); });
+  on('.cat', 'click', (e) => { d.cat_coat = e.currentTarget.dataset.coat; onboarding(); });
+  on('#back', 'click', () => { state.step--; state.msg = null; onboarding(); });
+  on('#locate', 'click', () => {
+    if (!navigator.geolocation) { state.msg = { err: true, text: '這個瀏覽器拿不到位置，先跳過也可以。' }; return onboarding(); }
+    navigator.geolocation.getCurrentPosition((p) => {
+      const r = (v) => Math.round(v / 0.005) * 0.005; // 約 500 公尺網格
+      d.home_area = `SRID=4326;POINT(${r(p.coords.longitude).toFixed(3)} ${r(p.coords.latitude).toFixed(3)})`;
+      state.msg = null; onboarding();
+    }, () => { state.msg = { err: true, text: '沒有拿到位置權限，先跳過也可以。' }; onboarding(); }, { enableHighAccuracy: false, timeout: 10000 });
+  });
+  on('#next', 'click', async () => {
+    state.msg = null;
+    if (state.step === 0 && !d.display_name.trim()) { state.msg = { err: true, text: '先取個名字吧。' }; return onboarding(); }
+    if (state.step === 2 && !d.cat_name.trim()) { state.msg = { err: true, text: '幫你的貓取個名字吧。' }; return onboarding(); }
+    if (state.step < STEPS.length - 1) { state.step++; return onboarding(); }
+    state.busy = true; onboarding();
+    const row = { id: state.session.user.id, display_name: d.display_name.trim(), avatar: d.avatar, cat_name: d.cat_name.trim(), cat_coat: d.cat_coat };
+    if (d.home_area) row.home_area = d.home_area;
+    const { data, error } = await sb.from('profiles').insert(row).select('id, display_name, avatar, cat_name, cat_coat, xp').single();
+    state.busy = false;
+    if (error) { state.msg = { err: true, text: '建立失敗：' + error.message }; return onboarding(); }
+    state.profile = data; home();
+  });
+}
+
+// ───────── 首頁 ─────────
+const LINES = (cat) => [`今天風很舒服，要不要去旗津走走？`, `${cat}在等你出門喔。`, `我聞到黑輪的味道了，三民那邊吧？`, `旗山跟美濃還在雲裡，好想去看看。`];
+let lineIdx = 0;
+
+async function home() {
+  const p = state.profile;
+  const lines = LINES(p.cat_name);
+  render(`<section class="screen">
+    <div class="scene" style="height:74dvh">${sceneSVG()}</div>
+    <div class="over pad topbar">
+      <div><div class="h1" style="font-size:30px">打卡之王</div><div class="kicker">高雄・港都篇</div></div>
+      <button class="iconbtn" id="settings" aria-label="設定"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#7A5A3E" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg></button>
+    </div>
+    <div class="over" style="display:flex;align-items:flex-end;gap:4px;margin:150px 0 0 16px">
+      <div class="bob">${avatarSVG(p.avatar, 96)}</div><div class="bob" style="animation-delay:.4s">${catSVG(p.cat_coat, 76)}</div>
+      <button class="bubble" id="talk" style="margin:0 12px 50px 6px">${esc(lines[lineIdx % lines.length])}</button>
+    </div>
+    <div class="sheet stack">
+      <div><div class="muted" style="font-size:13px">早安，${esc(p.display_name)}</div><div class="h2">港都探索度 <span id="pct">…</span></div></div>
+      <div class="card-link"><div>${catSVG(p.cat_coat, 46)}</div><div style="flex:1"><div style="font-size:12px;color:var(--sunset);font-weight:700">${esc(p.cat_name)}還在家</div><div class="t" style="font-size:16px;font-weight:700">打卡和抓貓下週開放</div></div></div>
+      <div class="stats"><div style="background:#EEF3E6"><b id="nStamps">…</b><span>入境章</span></div><div style="background:#F6EED8"><b id="nPlaces">…</b><span>可收集地點</span></div><div style="background:#E6EEF2"><b id="nDistricts">…</b><span>開放行政區</span></div></div>
+    </div></section>`);
+  on('#talk', 'click', () => { lineIdx++; app.querySelector('#talk').textContent = lines[lineIdx % lines.length]; });
+  on('#settings', 'click', settings);
+  if (state.session.user.id === 'preview') return;
+  try {
+    const [st, pl, di] = await Promise.all([
+      sb.from('stamps').select('*', { count: 'exact', head: true }),
+      sb.from('places').select('*', { count: 'exact', head: true }),
+      sb.from('districts').select('*', { count: 'exact', head: true }).eq('is_open', true),
+    ]);
+    const set = (id, v) => { const el = app.querySelector(id); if (el) el.textContent = v; };
+    set('#nStamps', st.count ?? 0); set('#nPlaces', pl.count ?? 0); set('#nDistricts', di.count ?? 0);
+    set('#pct', (pl.count ? Math.round((st.count || 0) / pl.count * 100) : 0) + '%');
+  } catch { /* 離線時保留「…」 */ }
+}
+
+function settings() {
+  const p = state.profile;
+  render(`<section class="screen pad stack">
+    <div class="row" style="justify-content:space-between"><h1 class="h2">設定</h1><button class="iconbtn" id="close" aria-label="關閉">✕</button></div>
+    <div class="row">${avatarSVG(p.avatar, 72)}${catSVG(p.cat_coat, 60)}<div><div class="t" style="font-size:20px;font-weight:700">${esc(p.display_name)}</div><div class="muted">和${esc(p.cat_name)}一起冒險中</div></div></div>
+    <p class="note">登入帳號：${esc(state.session.user.email || '')}</p>
+    <button class="btn btn-ghost" id="logout">登出</button>
+    <p class="note">綁定 LINE／Google、刪除帳號與修改外觀，會在後續版本加入。</p>
+  </section>`);
+  on('#close', 'click', home);
+  on('#logout', 'click', async () => { await sb.auth.signOut(); state.session = null; state.profile = null; welcome(); });
+}
+
+// ───────── 啟動 ─────────
+async function route() {
+  if (!state.session) return welcome();
+  const { data, error } = await sb.from('profiles').select('id, display_name, avatar, cat_name, cat_coat, xp').eq('id', state.session.user.id).maybeSingle();
+  if (error) { render(`<section class="screen pad"><div class="msg err">讀取資料失敗：${esc(error.message)}</div></section>`); return; }
+  if (data) { state.profile = data; return home(); }
+  state.draft = { display_name: '', avatar: { ...DEFAULT_AVATAR }, cat_name: '蓋蓋', cat_coat: 'orange', home_area: null };
+  state.step = 0; onboarding();
+}
+
+sb.auth.onAuthStateChange((event, session) => {
+  const changed = (state.session?.user?.id) !== (session?.user?.id);
+  state.session = session;
+  if (changed && event !== 'INITIAL_SESSION') route();
+});
+// 純畫面預覽（不連資料庫寫入）：#preview-onboarding、#preview-home
+const preview = location.hash.replace('#preview-', '');
+if (['onboarding', 'home'].includes(preview)) {
+  state.session = { user: { id: 'preview', email: 'preview@example.com' } };
+  state.draft = { display_name: '阿明', avatar: { ...DEFAULT_AVATAR }, cat_name: '蓋蓋', cat_coat: 'orange', home_area: null };
+  state.profile = { display_name: '阿明', avatar: { ...DEFAULT_AVATAR }, cat_name: '蓋蓋', cat_coat: 'calico', xp: 0 };
+  state.step = Number(new URLSearchParams(location.search).get('step') || 0);
+  preview === 'home' ? home() : onboarding();
+  throw new Error('preview mode');
+}
+const { data: { session } } = await sb.auth.getSession();
+state.session = session;
+route();
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
