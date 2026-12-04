@@ -66,7 +66,7 @@ export function avatarSVG(a = DEFAULT_AVATAR, size = 120) {
   </svg>`;
 }
 
-export function catSVG(coat = 'orange', size = 120) {
+function catSVGOld(coat = 'orange', size = 120) {
   const body = { orange: '#F2B27A', calico: '#FBF3E6', tux: '#3B3A33', grey: '#A9A49A' }[coat] || '#F2B27A';
   const patch = {
     orange: '<path d="M38 40 Q52 30 66 40 Q60 52 46 50Z" fill="#E08A4C"/>',
@@ -92,7 +92,7 @@ export function catSVG(coat = 'orange', size = 120) {
   </svg>`;
 }
 
-export function sceneSVG() {
+function sceneSVGOld() {
   return `<svg viewBox="0 0 390 420" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
     <defs>
       <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9CC7DD"/><stop offset=".65" stop-color="#E3EEF0"/><stop offset="1" stop-color="#F7EBCF"/></linearGradient>
@@ -113,3 +113,13 @@ export function sceneSVG() {
     <circle class="glow" cx="340" cy="232" r="9" fill="#FCE7A6"/>
   </svg>`;
 }
+
+// ───────── 手繪插畫（Higgsfield 生成，已轉 webp）─────────
+export function catSVG(coat = 'orange', size = 80) {
+  const c = ['orange', 'calico', 'tux', 'grey'].includes(coat) ? coat : 'orange';
+  return `<img src="art/cat-${c}.webp?v=4" alt="" width="${size}" height="${Math.round(size * 0.8)}" style="width:${size}px;height:auto;display:block" draggable="false">`;
+}
+export function sceneSVG(name = 'sizihwan', pos = 'center') {
+  return `<img class="scene-img" src="art/scene-${name}.webp?v=4" alt="" style="object-position:${pos}" draggable="false"><div class="scene-fade"></div>`;
+}
+export const acornImg = (size = 60) => `<img src="art/acorn.webp?v=4" alt="小橡" width="${size}" style="width:${size}px;height:auto;display:block">`;
