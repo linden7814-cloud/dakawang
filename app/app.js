@@ -1,6 +1,6 @@
 // 打卡之王｜網頁版（第 1 週：登入、取名、主角外觀、蓋蓋毛色）
 import { createClient } from './vendor/supabase.js'; // supabase-js 2.120.0，本地打包
-import { AVATAR_OPTIONS, CAT_COATS, DEFAULT_AVATAR, avatarSVG, catSVG, sceneSVG } from './art.js';
+import { AVATAR_OPTIONS, CAT_COATS, DEFAULT_AVATAR, avatarSVG, catSVG, sceneSVG } from './art.js?v=3';
 
 const SUPABASE_URL = 'https://whseaukapkpfrctedtkp.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_vM9H0WB66sDVSNHNAe36iQ_R8MjLhVP'; // 公開金鑰，權限由資料庫 RLS 控管
@@ -11,10 +11,19 @@ if (/ Line\//.test(navigator.userAgent) && !new URLSearchParams(location.search)
   const u = new URL(location.href); u.searchParams.set('openExternalBrowser', '1'); location.replace(u.toString());
 }
 const app = document.getElementById('app');
+const APP_VERSION = 'v3';
+// 信裡連結失敗（過期、或在別的瀏覽器開）時，提示改用驗證碼，並清掉網址上的參數
+const linkErr = (() => {
+  const p = new URLSearchParams(location.search), h = new URLSearchParams(location.hash.slice(1));
+  const bad = p.get('error_description') || h.get('error_description') || (p.has('code') ? 'stale' : '');
+  if (bad) history.replaceState(null, '', location.pathname);
+  return bad;
+})();
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const redirectTo = location.origin + location.pathname; // 不帶 openExternalBrowser 等參數
 
-const state = { session: null, profile: null, draft: null, step: 0, msg: null, busy: false };
+const state = { session: null, profile: null, draft: null, step: 0, busy: false,
+  msg: linkErr ? { err: true, text: '信裡的連結這次沒有成功（可能過期，或是在別的 App 裡打開）。請在下面重新寄一次，改輸入信裡的 6 位數驗證碼。' } : null };
 
 function render(html) { app.innerHTML = html; }
 function on(sel, ev, fn) { app.querySelectorAll(sel).forEach((el) => el.addEventListener(ev, fn)); }
@@ -62,7 +71,7 @@ function login() {
         <button class="btn btn-primary" type="submit" ${state.busy ? 'disabled' : ''}>${state.busy ? '寄送中…' : '寄驗證碼給我'}</button>
       </form>
       ${m ? `<div class="msg ${m.err ? 'err' : ''}" role="status">${esc(m.text)}</div>` : ''}
-      <p class="note">不用設密碼：我們會寄一封有驗證碼的信。登入即表示你同意使用條款與隱私權政策（上線前公布）。</p>`}
+      <p class="note">不用設密碼：我們會寄一封有驗證碼的信。登入即表示你同意使用條款與隱私權政策（上線前公布）。<br>版本 ${APP_VERSION}</p>`}
     </div></section>`);
   on('#emailForm', 'submit', async (e) => {
     e.preventDefault();
@@ -234,4 +243,4 @@ const { data: { session } } = await sb.auth.getSession();
 state.session = session;
 route();
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
