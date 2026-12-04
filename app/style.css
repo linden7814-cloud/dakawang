@@ -107,3 +107,8 @@ body { background: #EFE7D6 var(--paper-tex); }
 /* 標題：墨色略帶暈 */
 .h1 { text-shadow: 0 1px 0 rgba(251,246,234,.9), 0 0 14px rgba(251,246,234,.8); color: #3A3326; }
 .kicker { color: #5C5240; }
+/* v6：角色固定在插畫裡的礁石上（以場景底部為基準，不隨手機高度漂移） */
+.stage { position: absolute; left: 0; right: 0; bottom: 15%; display: flex; align-items: flex-end; gap: 0; padding-left: 18px; z-index: 2; }
+.stage .kid { width: 64px; height: auto; display: block; }
+.stage .bubble { margin: 0 14px 58px 8px; max-width: 58%; font-size: 15px; }
+.stage .bob:nth-child(2) { margin-left: -4px; margin-bottom: 2px; }

@@ -117,9 +117,9 @@ function sceneSVGOld() {
 // ───────── 手繪插畫（Higgsfield 生成，已轉 webp）─────────
 export function catSVG(coat = 'orange', size = 80) {
   const c = ['orange', 'calico', 'tux', 'grey'].includes(coat) ? coat : 'orange';
-  return `<img src="art/cat-${c}.webp?v=5" alt="" width="${size}" height="${Math.round(size * 0.8)}" style="width:${size}px;height:auto;display:block" draggable="false">`;
+  return `<img src="art/cat-${c}.webp?v=6" alt="" width="${size}" height="${Math.round(size * 0.8)}" style="width:${size}px;height:auto;display:block" draggable="false">`;
 }
 export function sceneSVG(name = 'sizihwan', pos = 'center') {
-  return `<img class="scene-img" src="art/scene-${name}.webp?v=5" alt="" style="object-position:${pos}" draggable="false"><div class="scene-fade"></div>`;
+  return `<img class="scene-img" src="art/scene-${name}.webp?v=6" alt="" style="object-position:${pos}" draggable="false"><div class="scene-fade"></div>`;
 }
-export const acornImg = (size = 60) => `<img src="art/acorn.webp?v=5" alt="小橡" width="${size}" style="width:${size}px;height:auto;display:block">`;
+export const acornImg = (size = 60) => `<img src="art/acorn.webp?v=6" alt="小橡" width="${size}" style="width:${size}px;height:auto;display:block">`;
