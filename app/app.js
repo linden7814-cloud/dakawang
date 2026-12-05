@@ -1,7 +1,7 @@
 // 打卡之王｜網頁版（第 1 週：登入、取名、主角外觀、蓋蓋毛色）
 import { createClient } from './vendor/supabase.js'; // supabase-js 2.120.0，本地打包
-import { initPlay, mapScreen, passport, summary, bindNav } from './play.js?v=11';
-import { AVATAR_OPTIONS, CAT_COATS, DEFAULT_AVATAR, avatarSVG, catSVG, sceneSVG } from './art.js?v=7';
+import { initPlay, mapScreen, passport, summary, bindNav } from './play.js?v=12';
+import { AVATAR_OPTIONS, CAT_COATS, DEFAULT_AVATAR, avatarSVG, catSVG, sceneSVG } from './art.js?v=12';
 
 const SUPABASE_URL = 'https://whseaukapkpfrctedtkp.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_vM9H0WB66sDVSNHNAe36iQ_R8MjLhVP'; // 公開金鑰，權限由資料庫 RLS 控管
@@ -12,7 +12,7 @@ if (/ Line\//.test(navigator.userAgent) && !new URLSearchParams(location.search)
   const u = new URL(location.href); u.searchParams.set('openExternalBrowser', '1'); location.replace(u.toString());
 }
 const app = document.getElementById('app');
-const APP_VERSION = 'v11';
+const APP_VERSION = 'v12';
 // 信裡連結失敗（過期、或在別的瀏覽器開）時，提示改用驗證碼，並清掉網址上的參數
 const linkErr = (() => {
   const p = new URLSearchParams(location.search), h = new URLSearchParams(location.hash.slice(1));

@@ -197,3 +197,36 @@ textarea.field { resize: vertical; font: inherit; }
 .pc-thumb.empty { box-shadow: none; border: 1.5px dashed rgba(122,90,62,.35); background: transparent; }
 .pc-thumb .q { display: grid; place-items: center; aspect-ratio: 4/3; font-family: var(--title); font-size: 22px; color: #B9A98C; }
 @media (prefers-reduced-motion: reduce) { .pc-get .postcard { animation: none; } }
+
+/* v12 味道帖與地點插畫 */
+.thumb { width: 40px; height: 40px; flex: none; border-radius: 10px; background: #F4EBD6; display: grid; place-items: center; overflow: hidden; position: relative; }
+.thumb img { width: 100%; height: 100%; object-fit: contain; }
+.thumb.got::after { content: '印'; position: absolute; right: -2px; bottom: -2px; width: 18px; height: 18px; border-radius: 50%; background: #C8442F; color: #fff; font: 700 11px/18px var(--title); text-align: center; }
+.place-head { display: flex; gap: 14px; align-items: center; }
+.place-art { width: 92px; height: 92px; flex: none; display: grid; place-items: center; }
+.place-art img { max-width: 100%; max-height: 100%; object-fit: contain; filter: drop-shadow(0 3px 4px rgba(122,90,62,.2)); }
+.place-art.shop img { border-radius: 16px; }
+.flavor-tag { margin-top: 6px; border: 0; background: #FFF0C9; color: #8A5A12; cursor: pointer; }
+.facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; margin: 0; font-size: 14px; }
+.facts dt { color: #46606C; font-size: 12px; letter-spacing: 2px; padding-top: 2px; }
+.facts dd { margin: 0; color: var(--earth); }
+.flavor-lit { display: flex; gap: 12px; align-items: center; background: #FFF4D6; border: 1.5px dashed #E0B85A; border-radius: 14px; padding: 10px 12px; }
+.flavor-lit img { width: 58px; height: 58px; border-radius: 12px; object-fit: cover; }
+.flavor-lit b { display: block; font-family: var(--title); font-size: 20px; }
+.flavor-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.fcell { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 4px 8px; border-radius: 14px; border: 1.5px dashed rgba(122,90,62,.3); background: rgba(255,251,242,.6); font-size: 12px; color: var(--earth); text-align: center; line-height: 1.25; }
+.fcell img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 10px; filter: grayscale(1) opacity(.35); }
+.fcell.lit { border: 2px solid #E0B85A; background: #FFF6DC; color: var(--ink); font-weight: 700; }
+.fcell.lit img { filter: none; }
+.fcell.secret.lit { border-color: #B5523A; }
+.fcell.locked { justify-content: center; min-height: 120px; }
+.fcell .q { font-family: var(--title); font-size: 34px; color: rgba(122,90,62,.4); }
+.flavor-sheet .flavor-hero img { width: 100%; max-height: 200px; object-fit: cover; border-radius: 14px; }
+.vote-row { display: flex; align-items: center; gap: 10px; padding: 8px 4px; border-bottom: 1px dashed rgba(122,90,62,.2); }
+.vote-row b { display: block; font-size: 15px; }
+.vote-row .note { display: block; margin: 0; }
+.vote-row .mark { width: 30px; height: 30px; flex: none; border-radius: 50%; border: 2px dashed rgba(122,90,62,.3); display: grid; place-items: center; font: 700 14px var(--title); color: transparent; }
+.vote-row.got .mark { border: 2px double #C8442F; color: #C8442F; transform: rotate(-9deg); }
+.votebtn { border: 0; cursor: pointer; }
+.flavor-lit.king { background: #FCE9E2; border-color: #C8442F; }
+.flavor-lit .crown { width: 58px; height: 58px; flex: none; border-radius: 50%; border: 3px double #C8442F; color: #C8442F; display: grid; place-items: center; font: 700 28px var(--title); transform: rotate(-9deg); }

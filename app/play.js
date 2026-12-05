@@ -1,7 +1,10 @@
 // 打卡之王｜地圖、打卡、護照（第 2 週）
 // 座標與距離判斷以伺服器 do_checkin 為準；前端的距離只用來提示。
 import * as L from './vendor/leaflet/leaflet.esm.js?v=10';
-import { catSVG } from './art.js?v=10';
+import { catSVG } from './art.js?v=12';
+
+const ART_V = 12;
+const artImg = (key, cls = '', alt = '') => key ? `<img class="${cls}" src="art/${key}.webp?v=${ART_V}" alt="${alt}" loading="lazy" decoding="async">` : '';
 
 let ctx; // { sb, state, app, render, on, esc, home, nav }
 export function initPlay(c) { ctx = c; }
@@ -24,6 +27,18 @@ async function loadDistricts() {
   if (error) throw error;
   districts = data.map((d) => ({ ...d, geo: JSON.parse(d.geojson) }));
   return districts;
+}
+let board = null;      // flavor_board 結果（味道帖）
+async function loadBoard(force) {
+  if (board && !force) return board;
+  const { data, error } = await ctx.sb.rpc('flavor_board');
+  if (error) throw error;
+  board = data;
+  if (ctx.state.demo && places) { // 逛逛模式：蓋章只存在記憶體，用本地清單補上
+    const got = new Set(places.filter((p) => p.stamped).map((p) => p.id));
+    board.forEach((f) => f.shops.forEach((s) => { s.stamped = got.has(s.id); }));
+  }
+  return board;
 }
 export async function summary() {
   const list = places || await loadPlaces(lastFix);
@@ -83,7 +98,7 @@ export async function mapScreen() {
   map.attributionControl.setPrefix(false);
 
   try {
-    const [list, ds] = await Promise.all([ctx.state.demo && places ? Promise.resolve(places) : loadPlaces(lastFix), loadDistricts()]);
+    const [list, ds] = await Promise.all([ctx.state.demo && places ? Promise.resolve(places) : loadPlaces(lastFix), loadDistricts(), loadBoard().catch(() => null)]);
     drawDistricts(ds, list);
     drawPlaces(list);
     const s = await summary();
@@ -150,7 +165,7 @@ function drawer(list) {
     </div>
     <ul class="placelist">${near.map((p) => `
       <li><button class="placerow" data-id="${p.id}">
-        <span class="pin small ${p.stamped ? 'got' : ''} ${p.kind}" aria-hidden="true">${p.stamped ? '印' : p.kind === 'shop' ? '食' : '景'}</span>
+        ${p.icon ? `<span class="thumb ${p.stamped ? 'got' : ''}">${artImg(p.icon)}</span>` : `<span class="pin small ${p.stamped ? 'got' : ''} ${p.kind}" aria-hidden="true">${p.stamped ? '印' : p.kind === 'shop' ? '食' : '景'}</span>`}
         <span style="flex:1;min-width:0"><b>${esc(p.name)}</b><span class="note">${esc(p.district_name)}${p.distance_m != null ? '・' + fmtDist(p.distance_m) : ''}</span></span>
         ${p.distance_m != null && p.distance_m <= p.radius_m + 40 ? '<span class="tag">可打卡</span>' : p.stamped ? '<span class="tag done">已收集</span>' : ''}
       </button></li>`).join('')}</ul>`;
@@ -167,8 +182,13 @@ function placeCard(p) {
   const body = app().querySelector('#drawerBody');
   body.innerHTML = `
     <div class="row" style="justify-content:space-between"><button class="linkbtn" id="back">← 回列表</button>${p.stamped ? '<span class="tag done">已收集</span>' : ''}</div>
-    <div><div class="kicker">${esc(p.district_name)}・${p.kind === 'shop' ? '名店' : '景點'}</div><div class="h2">${esc(p.name)}</div></div>
-    ${p.status !== '正常' ? `<div class="msg">這個地點目前標記為「${esc(p.status)}」，現場狀況可能和資料不同。</div>` : ''}
+    <div class="place-head">
+      ${p.icon ? `<div class="place-art ${p.kind}">${artImg(p.icon, '', '')}</div>` : ''}
+      <div style="min-width:0"><div class="kicker">${esc(p.district_name)}・${p.kind === 'shop' ? '名店' : '景點'}</div><div class="h2">${esc(p.name)}</div>
+        ${flavorOf(p) ? `<button class="tag flavor-tag" id="toFlavor">味道帖・${esc(flavorOf(p).name)}</button>` : ''}</div>
+    </div>
+    ${p.kind === 'shop' && (p.address || p.hours) ? `<dl class="facts">${p.address ? `<dt>地址</dt><dd>${esc(p.address)}</dd>` : ''}${p.hours ? `<dt>營業</dt><dd>${esc(p.hours)}</dd>` : ''}</dl>` : ''}
+    ${p.status !== '正常' ? `<div class="msg">這個地點目前標記為「${esc(p.status)}」${p.status_note ? '：' + esc(p.status_note) : ''}。現場狀況可能和資料不同。</div>` : ''}
     <p class="muted" style="margin:0">${d == null ? '開啟定位後，走到 ' + p.radius_m + ' 公尺內就能打卡。' : inRange ? '你已經在範圍內了，可以打卡！' : `距離約 ${fmtDist(d)}，走到 ${p.radius_m} 公尺內就能打卡。`}</p>
     <label class="photo-pick" for="photo"><span id="photoLabel">📷 拍一張照片（可略過）</span><input id="photo" type="file" accept="image/*" capture="environment" hidden></label>
     <button class="btn btn-primary" id="doCheck">${ctx.state.demo ? '示範蓋章（逛逛模式不會存）' : p.stamped ? '再來一次（+5）' : '打卡蓋章'}</button>
@@ -182,17 +202,21 @@ function placeCard(p) {
   });
   body.querySelector('#doCheck').addEventListener('click', () => checkin(p, photo));
   body.querySelector('#report').addEventListener('click', () => reportForm(p));
+  body.querySelector('#toFlavor')?.addEventListener('click', () => flavorSheet(flavorOf(p).id));
 }
+const flavorOf = (p) => p.flavor_id && board ? board.find((f) => f.id === p.flavor_id) : null;
 
 async function checkin(p, photoFile) {
   const { sb, state } = ctx;
   const btn = app().querySelector('#doCheck');
   const busy = (t) => { if (btn) { btn.disabled = true; btn.textContent = t; } };
   const reset = () => { if (btn) { btn.disabled = false; btn.textContent = p.stamped ? '再來一次（+5）' : '打卡蓋章'; } };
+  const flavorWasLit = !p.flavor_id || places.some((x) => x.flavor_id === p.flavor_id && x.stamped);
   if (state.demo) { // 逛逛模式：不定位、不上傳、不寫資料庫，只示範蓋章
     const ds = places.filter((x) => x.district_id === p.district_id);
     const first = !p.stamped; p.stamped = true;
-    return stampRitual(p, { ok: true, first, xp: first ? 30 : 5, district_stamps: ds.filter((x) => x.stamped).length, district_total: ds.length, demo: true },
+    if (board) loadBoard(true).catch(() => {});
+    return stampRitual(p, { ok: true, first, xp: first ? 30 : 5, district_stamps: ds.filter((x) => x.stamped).length, district_total: ds.length, demo: true, newFlavor: first && !flavorWasLit },
       photoFile ? URL.createObjectURL(photoFile) : null);
   }
   try {
@@ -216,8 +240,9 @@ async function checkin(p, photoFile) {
     if (error) throw error;
     if (!data.ok) { reset(); return toast(REJECT[data.code]?.(data, p) || '打卡沒有成功，再試一次。'); }
     places = null; await loadPlaces(fix);
+    await loadBoard(true).catch(() => {});
     state.profile.xp = (state.profile.xp || 0) + data.xp;
-    stampRitual(p, data, path ? URL.createObjectURL(photoFile) : null);
+    stampRitual(p, { ...data, newFlavor: data.flavor_new ?? (data.first && !flavorWasLit), newKing: data.flavor_new && data.food_king }, path ? URL.createObjectURL(photoFile) : null);
   } catch (e) {
     reset(); toast(e?.code != null && e.code <= 3 ? gpsError(e) : '打卡失敗：' + (e.message || e));
   }
@@ -301,7 +326,7 @@ export const POSTCARDS = {
 };
 const postcardHTML = (p, big) => {
   const c = POSTCARDS[p.art_key]; if (!c) return '';
-  return `<figure class="postcard ${big ? 'big' : ''}"><img src="art/scene-${c.img}.webp?v=4" alt="${ctx.esc(p.name)}的手繪明信片" loading="lazy">
+  return `<figure class="postcard ${big ? 'big' : ''}"><img src="art/scene-${c.img}.webp?v=${ART_V}" alt="${ctx.esc(p.name)}的手繪明信片" loading="lazy">
     <figcaption><b>${ctx.esc(p.name)}</b><span>${ctx.esc(c.line)}</span></figcaption></figure>`;
 };
 
@@ -334,17 +359,22 @@ function stampRitual(p, r, photoUrl) {
         </svg>
       </div>
       ${r.first && POSTCARDS[p.art_key] ? `<div class="pc-get"><div class="kicker" style="text-align:center">還得到一張明信片</div>${postcardHTML(p, true)}</div>` : ''}
+      ${r.newFlavor && flavorOf(p) ? `<div class="flavor-lit">${artImg(flavorOf(p).art, '', '')}<div><div class="kicker">味道帖點亮一格</div><b>${esc(flavorOf(p).name)}</b>
+        <span class="note">${board.filter((f) => !f.hidden && f.shops.some((s) => s.stamped)).length}/${board.filter((f) => !f.hidden).length}・吃遍 12 格就是美食之王</span></div></div>` : ''}
+      ${r.newKing ? `<div class="flavor-lit king"><span class="crown" aria-hidden="true">王</span><div><div class="kicker">成就解鎖</div><b>美食之王</b><span class="note">12 格味道全部點亮！隱藏的第 13 格出現了。</span></div></div>` : ''}
       <div class="h2" style="text-align:center">${r.first ? '入境成功！' : '又來玩了！'}</div>
       <p class="muted" style="text-align:center;margin:0">${r.first ? `收集到「${esc(p.name)}」` : `${esc(p.name)} 再訪`}　<b style="color:var(--sunset)">+${r.xp} 經驗</b></p>
       <div class="ritual-prog"><span>${esc(p.district_name)}</span><div class="bar"><i style="width:${Math.round(r.district_stamps / Math.max(r.district_total, 1) * 100)}%"></i></div><span>${r.district_stamps}/${r.district_total}</span></div>
       <div class="row" style="gap:10px;align-items:center;justify-content:center">${catSVG(state.profile.cat_coat, 54)}<div class="bubble" style="max-width:220px">${r.first ? `${esc(state.profile.cat_name)}：哇，新的章！` : `${esc(state.profile.cat_name)}：這裡你很熟了嘛。`}</div></div>
       ${r.demo ? '<p class="note" style="text-align:center;margin:0">這是逛逛模式的示範，關掉網頁就不會留下。</p>' : ''}
       <button class="btn btn-primary" id="ritualOk">收進護照</button>
+      ${p.kind === 'shop' && r.first && !r.demo && flavorOf(p) ? `<button class="linkbtn" id="ritualVote" style="align-self:center">這家是你心中的第一名嗎？去投票</button>` : ''}
     </div>`;
   document.body.appendChild(el);
   navigator.vibrate?.(40);
   el.querySelector('#ritualOk').focus();
   el.querySelector('#ritualOk').addEventListener('click', () => { el.remove(); state.demo ? (map && drawPlaces(places), drawer(places)) : mapScreen(); });
+  el.querySelector('#ritualVote')?.addEventListener('click', () => { el.remove(); flavorSheet(p.flavor_id); });
 }
 
 // ───────── 護照頁 ─────────
@@ -359,6 +389,7 @@ export async function passport() {
   bindNav();
   try {
     const [list, ds] = await Promise.all([places ? Promise.resolve(places) : loadPlaces(lastFix), loadDistricts()]);
+    await loadBoard(true);
     const s = await summary();
     const [{ data: ach }, { data: reps }] = ctx.state.demo ? [{ data: [] }, { data: [] }] : await Promise.all([
       ctx.sb.from('achievements').select('code, earned_at'),
@@ -368,11 +399,12 @@ export async function passport() {
     const approved = (reps || []).filter((r) => r.status === 'approved').length;
     app().querySelector('#pp').innerHTML = `
       <div class="stats" style="margin-bottom:14px"><div style="background:#F6EED8"><b>${s.stamped}</b><span>入境章</span></div><div style="background:#EEF3E6"><b>${s.pct}%</b><span>港都探索度</span></div><div style="background:#E6EEF2"><b>${ds.filter((d) => list.some((p) => p.district_id === d.id && p.stamped)).length}/${ds.length}</b><span>點亮的區</span></div></div>
+      ${flavorPage(has('food_king'))}
       <article class="page">
         <header class="row" style="justify-content:space-between;align-items:baseline"><h2 class="h2" style="font-size:20px">明信片</h2>
           <span class="note">${list.filter((p) => p.stamped && POSTCARDS[p.art_key]).length}/${list.filter((p) => POSTCARDS[p.art_key]).length}</span></header>
         <div class="album">${list.filter((p) => POSTCARDS[p.art_key]).map((p) => p.stamped
-          ? `<button class="pc-thumb" data-pc="${p.id}" aria-label="看${esc(p.name)}的明信片"><img src="art/scene-${POSTCARDS[p.art_key].img}.webp?v=4" alt="" loading="lazy"><span>${esc(p.name)}</span></button>`
+          ? `<button class="pc-thumb" data-pc="${p.id}" aria-label="看${esc(p.name)}的明信片"><img src="art/scene-${POSTCARDS[p.art_key].img}.webp?v=${ART_V}" alt="" loading="lazy"><span>${esc(p.name)}</span></button>`
           : `<div class="pc-thumb empty" aria-label="尚未收集"><span class="q">？</span><span>去${esc(p.district_name)}找找</span></div>`).join('')}</div>
       </article>
       ${ds.map((d) => {
@@ -386,6 +418,8 @@ export async function passport() {
       <article class="page">
         <header><h2 class="h2" style="font-size:20px">成就</h2></header>
         <div class="slots">
+          <div class="slot ${has('food_king') ? 'got' : ''}"><span class="ink">${has('food_king') ? '食' : ''}</span>
+            <span class="nm">美食之王${has('food_king') ? '' : `（${litCount()}/12）`}</span></div>
           <div class="slot ${has('report_king') ? 'got' : ''}"><span class="ink">${has('report_king') ? '王' : '?'}</span>
             <span class="nm">${has('report_king') ? '回報之王' : '？？？'}</span></div>
         </div>
@@ -396,6 +430,7 @@ export async function passport() {
         <ul class="placelist">${reps.map((r) => `<li class="reprow"><span style="flex:1">${esc(r.places?.name || '')}・${esc((REPORT_KINDS.find((k) => k[0] === r.kind) || [, '其他'])[1])}</span>
           <span class="tag ${r.status === 'approved' ? 'done' : r.status === 'rejected' ? 'no' : ''}">${{ pending: '審核中', approved: '已採用 +20', rejected: '未採用' }[r.status]}</span></li>`).join('')}</ul>
       </article>` : ''}`;
+    app().querySelectorAll('[data-flavor]').forEach((b) => b.addEventListener('click', () => flavorSheet(b.dataset.flavor)));
     app().querySelectorAll('[data-pc]').forEach((b) => b.addEventListener('click', () => {
       const p = list.find((x) => x.id === b.dataset.pc);
       const el = document.createElement('div'); el.className = 'ritual'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', p.name + '明信片');
@@ -406,6 +441,53 @@ export async function passport() {
   } catch (e) {
     app().querySelector('#pp').innerHTML = `<div class="msg err">讀取失敗：${esc(e.message)}</div>`;
   }
+}
+
+// ───────── 味道帖：12 格味道，吃任一家就點亮；投票只限吃過的人 ─────────
+const litCount = () => (board || []).filter((f) => !f.hidden && f.shops.some((s) => s.stamped)).length;
+function flavorPage(king) {
+  const { esc } = ctx;
+  const cells = (board || []).filter((f) => !f.hidden || king);
+  return `<article class="page flavor-page">
+    <header class="row" style="justify-content:space-between;align-items:baseline"><h2 class="h2" style="font-size:20px">味道帖</h2>
+      <span class="note">${litCount()}/12</span></header>
+    <p class="note" style="margin:2px 0 10px">每一格吃任一家就點亮。吃過之後，可以投你心中的第一名。</p>
+    <div class="flavor-grid">${cells.map((f) => { const lit = f.shops.some((s) => s.stamped);
+      return `<button class="fcell ${lit ? 'lit' : ''} ${f.hidden ? 'secret' : ''}" data-flavor="${f.id}" aria-label="${esc(f.name)}${lit ? '，已點亮' : ''}">
+        ${artImg(f.art)}<span>${esc(f.name)}</span></button>`; }).join('')}
+      ${king ? '' : '<div class="fcell locked" aria-label="隱藏格"><span class="q">？</span><span>吃完 12 格才出現</span></div>'}
+    </div>
+  </article>`;
+}
+async function flavorSheet(id) {
+  const { esc, sb, state } = ctx;
+  try { await loadBoard(); } catch (e) { return toast('讀取味道帖失敗：' + e.message); }
+  const f = board.find((x) => x.id === id); if (!f) return;
+  const el = document.createElement('div'); el.className = 'ritual'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', f.name);
+  const draw = () => {
+    const top = Math.max(0, ...f.shops.map((s) => s.votes));
+    el.innerHTML = `<div class="ritual-card flavor-sheet">
+      <div class="flavor-hero">${artImg(f.art)}</div>
+      <div><div class="kicker">味道帖</div><div class="h2">${esc(f.name)}</div><p class="note" style="margin:2px 0 0">${esc(f.blurb || '')}</p></div>
+      <ul class="placelist">${f.shops.map((s) => `<li class="vote-row ${s.stamped ? 'got' : ''}">
+        <span class="mark" aria-hidden="true">${s.stamped ? '印' : ''}</span>
+        <span style="flex:1;min-width:0"><b>${esc(s.name)}</b><span class="note">${esc(s.district)}${s.votes ? `・${s.votes} 票${s.votes === top ? '・目前第一' : ''}` : ''}</span></span>
+        ${f.my_vote === s.id ? '<span class="tag done">你的第一名</span>'
+          : s.stamped && !state.demo ? `<button class="tag votebtn" data-vote="${s.id}">投他第一</button>` : ''}
+      </li>`).join('')}</ul>
+      <p class="note" style="margin:0">${state.demo ? '逛逛模式不能投票，登入後打卡就能投。' : '只能投你蓋過章的店，每格一票，可以改。'}</p>
+      <button class="btn btn-ghost" id="fsClose">關上</button></div>`;
+    el.querySelector('#fsClose').addEventListener('click', () => el.remove());
+    el.querySelectorAll('[data-vote]').forEach((b) => b.addEventListener('click', async () => {
+      b.disabled = true;
+      const { data, error } = await sb.rpc('vote_flavor', { p_place: b.dataset.vote });
+      if (error || !data?.ok) { b.disabled = false; return toast(data?.code === 'not_stamped' ? '要先在這家打卡蓋章才能投票。' : '投票沒有成功，再試一次。'); }
+      const prev = f.shops.find((s) => s.id === f.my_vote); if (prev) prev.votes--;
+      f.my_vote = b.dataset.vote; f.shops.find((s) => s.id === f.my_vote).votes++;
+      toast('投好了！'); draw();
+    }));
+  };
+  draw(); document.body.appendChild(el); el.querySelector('#fsClose').focus();
 }
 
 // ───────── 共用 ─────────
