@@ -251,3 +251,11 @@ textarea.field { resize: vertical; font: inherit; }
 .bm-node:not(.lit) .bm-name { color: #8C8576; }
 .bm-node.lit .bm-name { background: #FFF0C9; box-shadow: 0 0 0 1.5px #E0B85A; }
 .bm-count { font-size: 10px; color: var(--earth); background: rgba(255,251,242,.75); padding: 0 5px; border-radius: 6px; }
+/* v15 自由打卡 */
+.flavor-hero { position: relative; }
+.lit-badge { position: absolute; right: 10px; top: 10px; background: #C8442F; color: #fff; font: 700 13px var(--title); padding: 4px 10px; border-radius: 10px; transform: rotate(4deg); }
+.maplink { text-decoration: none; background: #E6EEF2; color: #2F5D73; }
+.memories.small { grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.memories.small .mem { padding: 3px 3px 5px; font-size: 10px; }
+.ritual-card .field { display: flex; flex-direction: column; gap: 4px; }
+.ritual-card .field input { min-height: 46px; border-radius: 12px; border: 1.5px solid var(--line); background: var(--paper); padding: 0 12px; font-size: 16px; }

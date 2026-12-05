@@ -29,20 +29,25 @@ async function loadDistricts() {
   return districts;
 }
 let memories = null;   // 我的美食回憶：place_id → { url, at }
+let freeMemories = []; // 自由打卡的照片：[{ key, flavor, name, url, at }]
 const demoPhotos = {};  // 逛逛模式拍的照片只留在記憶體
 async function loadMemories(force) {
   if (memories && !force) return memories;
   if (ctx.state.demo) { memories = { ...demoPhotos }; return memories; }
-  const { data, error } = await ctx.sb.from('checkins').select('place_id, photo_path, created_at')
+  const { data, error } = await ctx.sb.from('checkins').select('id, place_id, flavor_id, shop_name, photo_path, created_at')
     .not('photo_path', 'is', null).order('created_at', { ascending: false }).limit(300);
   if (error) throw error;
-  const latest = {};
-  for (const r of data || []) if (!latest[r.place_id]) latest[r.place_id] = r;
-  const rows = Object.values(latest);
-  memories = {};
+  const latest = {}; const free = [];
+  for (const r of data || []) { if (r.place_id) { if (!latest[r.place_id]) latest[r.place_id] = r; } else free.push(r); }
+  const rows = [...Object.values(latest), ...free];
+  memories = {}; freeMemories = [];
   if (rows.length) {
     const { data: signed } = await ctx.sb.storage.from('checkins').createSignedUrls(rows.map((r) => r.photo_path), 3600);
-    (signed || []).forEach((x, i) => { if (x?.signedUrl) memories[rows[i].place_id] = { url: x.signedUrl, at: rows[i].created_at }; });
+    (signed || []).forEach((x, i) => {
+      const r = rows[i]; if (!x?.signedUrl) return;
+      if (r.place_id) memories[r.place_id] = { url: x.signedUrl, at: r.created_at };
+      else freeMemories.push({ key: r.id, flavor: r.flavor_id, name: r.shop_name, url: x.signedUrl, at: r.created_at });
+    });
   }
   return memories;
 }
@@ -214,7 +219,8 @@ function placeCard(p) {
       <div style="min-width:0"><div class="kicker">${esc(p.district_name)}・${p.kind === 'shop' ? '名店' : '景點'}</div><div class="h2">${esc(p.name)}</div>
         ${flavorOf(p) ? `<button class="tag flavor-tag" id="toFlavor">味道帖・${esc(flavorOf(p).name)}</button>` : ''}</div>
     </div>
-    ${p.kind === 'shop' && (p.address || p.hours) ? `<dl class="facts">${p.address ? `<dt>地址</dt><dd>${esc(p.address)}</dd>` : ''}${p.hours ? `<dt>營業</dt><dd>${esc(p.hours)}</dd>` : ''}</dl>` : ''}
+    ${p.blurb ? `<p class="muted" style="margin:0">${esc(p.blurb)}</p>` : ''}
+    <a class="linkbtn" href="${gmaps(p.name, p.lat, p.lng)}" target="_blank" rel="noopener" style="align-self:flex-start">在 Google 地圖看營業時間、導航 ↗</a>
     ${p.status !== '正常' ? `<div class="msg">這個地點目前標記為「${esc(p.status)}」${p.status_note ? '：' + esc(p.status_note) : ''}。現場狀況可能和資料不同。</div>` : ''}
     <p class="muted" style="margin:0">${d == null ? '開啟定位後，走到 ' + p.radius_m + ' 公尺內就能打卡。' : inRange ? '你已經在範圍內了，可以打卡！' : `距離約 ${fmtDist(d)}，走到 ${p.radius_m} 公尺內就能打卡。`}</p>
     <label class="photo-pick" for="photo"><span id="photoLabel">📷 拍一張照片（+5 經驗，可略過）</span><input id="photo" type="file" accept="image/*" capture="environment" hidden></label>
@@ -390,7 +396,7 @@ function stampRitual(p, r, photoUrl) {
       </div>
       ${r.first && POSTCARDS[p.art_key] ? `<div class="pc-get"><div class="kicker" style="text-align:center">還得到一張明信片</div>${postcardHTML(p, true)}</div>` : ''}
       ${r.newFlavor && flavorOf(p) ? `<div class="flavor-lit">${artImg(flavorOf(p).art, '', '')}<div><div class="kicker">味道帖點亮一格</div><b>${esc(flavorOf(p).name)}</b>
-        <span class="note">${board.filter((f) => !f.hidden && f.shops.some((s) => s.stamped)).length}/${board.filter((f) => !f.hidden).length}・吃遍 12 格就是美食之王</span></div></div>` : ''}
+        <span class="note">${litCount()}/12・吃遍 12 格就是美食之王</span></div></div>` : ''}
       ${r.newKing ? `<div class="flavor-lit king"><span class="crown" aria-hidden="true">王</span><div><div class="kicker">成就解鎖</div><b>美食之王</b><span class="note">12 格味道全部點亮！隱藏的第 13 格出現了。</span></div></div>` : ''}
       <div class="h2" style="text-align:center">${r.first ? '入境成功！' : '又來玩了！'}</div>
       <p class="muted" style="text-align:center;margin:0">${r.first ? `收集到「${esc(p.name)}」` : `${esc(p.name)} 再訪`}　<b style="color:var(--sunset)">+${r.xp} 經驗</b>${r.photo_bonus ? '<span class="note">（含拍照 +5）</span>' : ''}</p>
@@ -398,7 +404,7 @@ function stampRitual(p, r, photoUrl) {
       <div class="row" style="gap:10px;align-items:center;justify-content:center">${catSVG(state.profile.cat_coat, 54)}<div class="bubble" style="max-width:220px">${r.first ? `${esc(state.profile.cat_name)}：哇，新的章！` : `${esc(state.profile.cat_name)}：這裡你很熟了嘛。`}</div></div>
       ${r.demo ? '<p class="note" style="text-align:center;margin:0">這是逛逛模式的示範，關掉網頁就不會留下。</p>' : ''}
       <button class="btn btn-primary" id="ritualOk">收進護照</button>
-      ${p.kind === 'shop' && r.first && !r.demo && flavorOf(p) ? `<button class="linkbtn" id="ritualVote" style="align-self:center">這家是你心中的第一名嗎？去投票</button>` : ''}
+      ${p.kind === 'shop' && r.first && !r.demo && flavorOf(p) ? `<button class="linkbtn" id="ritualVote" style="align-self:center">看看這一格的其他店</button>` : ''}
     </div>`;
   document.body.appendChild(el);
   navigator.vibrate?.(40);
@@ -470,6 +476,9 @@ export async function passport() {
     app().querySelectorAll('[data-mem]').forEach((b) => b.addEventListener('click', () => {
       const p = list.find((x) => x.id === b.dataset.mem); photoView(p.name, memories[p.id].url, memories[p.id].at);
     }));
+    app().querySelectorAll('.passport [data-free]').forEach((b) => b.addEventListener('click', () => {
+      const m = freeMemories.find((x) => x.key === b.dataset.free); photoView(m.name || '美食回憶', m.url, m.at);
+    }));
     app().querySelectorAll('[data-flavor]').forEach((b) => b.addEventListener('click', () => flavorSheet(b.dataset.flavor)));
     app().querySelectorAll('[data-pc]').forEach((b) => b.addEventListener('click', () => {
       const p = list.find((x) => x.id === b.dataset.pc);
@@ -509,26 +518,31 @@ function bigMap(ds, list) {
 // ───────── 我的美食回憶：打卡時拍的照片，只有自己看得到 ─────────
 function memoryPage(list) {
   const { esc } = ctx;
-  const mine = list.filter((p) => memories?.[p.id]).sort((a, b) => (b.kind === 'shop') - (a.kind === 'shop') || memories[b.id].at.localeCompare(memories[a.id].at));
+  const fname = (id) => (board || []).find((f) => f.id === id)?.name || '';
+  const mine = [...list.filter((p) => memories?.[p.id]).map((p) => ({ attr: `data-mem="${p.id}"`, name: p.name, ...memories[p.id] })),
+    ...freeMemories.map((m) => ({ attr: `data-free="${m.key}"`, name: m.name || fname(m.flavor), url: m.url, at: m.at }))]
+    .sort((a, b) => b.at.localeCompare(a.at));
   return `<article class="page">
     <header class="row" style="justify-content:space-between;align-items:baseline"><h2 class="h2" style="font-size:20px">我的美食回憶</h2>
       <span class="note">${mine.length} 張</span></header>
-    ${mine.length ? `<div class="memories">${mine.map((p) => `<button class="mem" data-mem="${p.id}" aria-label="看你在${esc(p.name)}拍的照片">
-        <img src="${memories[p.id].url}" alt="" loading="lazy"><span>${esc(p.name)}</span></button>`).join('')}</div>`
+    ${mine.length ? `<div class="memories">${mine.map((m) => `<button class="mem" ${m.attr} aria-label="看你在${esc(m.name)}拍的照片">
+        <img src="${m.url}" alt="" loading="lazy"><span>${esc(m.name)}</span></button>`).join('')}</div>`
       : '<p class="note" style="margin:4px 0 0">打卡時順手拍一張，這裡就會變成你的高雄相簿（每張 +5 經驗）。照片只有你自己看得到。</p>'}
   </article>`;
 }
 
-// ───────── 味道帖：12 格味道，吃任一家就點亮；投票只限吃過的人 ─────────
-const litCount = () => (board || []).filter((f) => !f.hidden && f.shops.some((s) => s.stamped)).length;
+// ───────── 味道帖：我們出題，玩家自己選店。代表店只是起點 ─────────
+const isLit = (f) => f.lit || f.shops.some((s) => s.stamped);
+const litCount = () => (board || []).filter((f) => !f.hidden && isLit(f)).length;
+const gmaps = (name, lat, lng) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(name + (lat ? ` ${lat},${lng}` : ' 高雄'))}`;
 function flavorPage(king) {
   const { esc } = ctx;
   const cells = (board || []).filter((f) => !f.hidden || king);
   return `<article class="page flavor-page">
     <header class="row" style="justify-content:space-between;align-items:baseline"><h2 class="h2" style="font-size:20px">味道帖</h2>
       <span class="note">${litCount()}/12</span></header>
-    <p class="note" style="margin:2px 0 10px">每一格吃任一家就點亮。吃過之後，可以投你心中的第一名。</p>
-    <div class="flavor-grid">${cells.map((f) => { const lit = f.shops.some((s) => s.stamped);
+    <p class="note" style="margin:2px 0 10px">每一格是一道題目。在哪家吃都可以，拍照打卡就點亮。</p>
+    <div class="flavor-grid">${cells.map((f) => { const lit = isLit(f);
       return `<button class="fcell ${lit ? 'lit' : ''} ${f.hidden ? 'secret' : ''}" data-flavor="${f.id}" aria-label="${esc(f.name)}${lit ? '，已點亮' : ''}">
         ${artImg(f.art)}<span>${esc(f.name)}</span></button>`; }).join('')}
       ${king ? '' : '<div class="fcell locked" aria-label="隱藏格"><span class="q">？</span><span>吃完 12 格才出現</span></div>'}
@@ -536,34 +550,94 @@ function flavorPage(king) {
   </article>`;
 }
 async function flavorSheet(id) {
-  const { esc, sb, state } = ctx;
+  const { esc, state } = ctx;
   try { await loadBoard(); } catch (e) { return toast('讀取味道帖失敗：' + e.message); }
   const f = board.find((x) => x.id === id); if (!f) return;
   const el = document.createElement('div'); el.className = 'ritual'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', f.name);
-  const draw = () => {
-    const top = Math.max(0, ...f.shops.map((s) => s.votes));
-    el.innerHTML = `<div class="ritual-card flavor-sheet">
-      <div class="flavor-hero">${artImg(f.art)}</div>
-      <div><div class="kicker">味道帖</div><div class="h2">${esc(f.name)}</div><p class="note" style="margin:2px 0 0">${esc(f.blurb || '')}</p></div>
+  const mine = freeMemories.filter((m) => m.flavor === f.id);
+  el.innerHTML = `<div class="ritual-card flavor-sheet">
+    <div class="flavor-hero">${artImg(f.art)}${isLit(f) ? '<span class="lit-badge">已點亮</span>' : ''}</div>
+    <div><div class="kicker">味道帖</div><div class="h2">${esc(f.name)}</div><p class="note" style="margin:2px 0 0">${esc(f.blurb || '')}</p></div>
+    ${state.demo ? '<p class="msg" style="margin:0">逛逛模式不能打卡。登入後，吃到這個味道拍張照就能點亮。</p>'
+      : `<button class="btn btn-primary" id="freeCheck">📷 我正在吃！拍照點亮這一格</button>`}
+    ${mine.length ? `<div class="memories small">${mine.slice(0, 6).map((m) => `<button class="mem" data-free="${m.key}"><img src="${m.url}" alt=""><span>${esc(m.name || f.name)}</span></button>`).join('')}</div>` : ''}
+    <div><div class="kicker">不知道去哪吃？從這幾家開始</div>
       <ul class="placelist">${f.shops.map((s) => `<li class="vote-row ${s.stamped ? 'got' : ''}">
         ${memories?.[s.id] ? `<img class="mark photo" src="${memories[s.id].url}" alt="">` : `<span class="mark" aria-hidden="true">${s.stamped ? '印' : ''}</span>`}
-        <span style="flex:1;min-width:0"><b>${esc(s.name)}</b><span class="note">${esc(s.district)}${s.votes ? `・${s.votes} 票${s.votes === top ? '・目前第一' : ''}` : ''}</span></span>
-        ${f.my_vote === s.id ? '<span class="tag done">你的第一名</span>'
-          : s.stamped && !state.demo ? `<button class="tag votebtn" data-vote="${s.id}">投他第一</button>` : ''}
-      </li>`).join('')}</ul>
-      <p class="note" style="margin:0">${state.demo ? '逛逛模式不能投票，登入後打卡就能投。' : '只能投你蓋過章的店，每格一票，可以改。'}</p>
-      <button class="btn btn-ghost" id="fsClose">關上</button></div>`;
-    el.querySelector('#fsClose').addEventListener('click', () => el.remove());
-    el.querySelectorAll('[data-vote]').forEach((b) => b.addEventListener('click', async () => {
-      b.disabled = true;
-      const { data, error } = await sb.rpc('vote_flavor', { p_place: b.dataset.vote });
-      if (error || !data?.ok) { b.disabled = false; return toast(data?.code === 'not_stamped' ? '要先在這家打卡蓋章才能投票。' : '投票沒有成功，再試一次。'); }
-      const prev = f.shops.find((s) => s.id === f.my_vote); if (prev) prev.votes--;
-      f.my_vote = b.dataset.vote; f.shops.find((s) => s.id === f.my_vote).votes++;
-      toast('投好了！'); draw();
-    }));
-  };
-  draw(); document.body.appendChild(el); el.querySelector('#fsClose').focus();
+        <span style="flex:1;min-width:0"><b>${esc(s.name)}</b><span class="note">${esc(s.district)}${s.blurb ? '・' + esc(s.blurb) : ''}</span></span>
+        <a class="tag maplink" href="${gmaps(s.name, s.lat, s.lng)}" target="_blank" rel="noopener">地圖</a>
+      </li>`).join('')}</ul></div>
+    ${f.community?.length ? `<div><div class="kicker">玩家推薦</div><ul class="placelist">${f.community.map((c) => `<li class="vote-row">
+        <span class="mark" aria-hidden="true">♥</span><span style="flex:1;min-width:0"><b>${esc(c.name)}</b><span class="note">${c.players} 位玩家在這裡點亮</span></span>
+        <a class="tag maplink" href="${gmaps(c.name)}" target="_blank" rel="noopener">地圖</a></li>`).join('')}</ul></div>`
+      : '<p class="note" style="margin:0">打卡時寫上店名，有兩位以上玩家寫同一家，就會出現在「玩家推薦」。</p>'}
+    <button class="btn btn-ghost" id="fsClose">關上</button></div>`;
+  document.body.appendChild(el); el.querySelector('#fsClose').focus();
+  el.querySelector('#fsClose').addEventListener('click', () => el.remove());
+  el.querySelector('#freeCheck')?.addEventListener('click', () => { el.remove(); freeCheckForm(f); });
+  el.querySelectorAll('[data-free]').forEach((b) => b.addEventListener('click', () => { const m = freeMemories.find((x) => x.key === b.dataset.free); photoView(m.name || f.name, m.url, m.at); }));
+}
+
+// 自由打卡：任何一家店都行，照片必拍（照片就是你的紀錄）
+function freeCheckForm(f) {
+  const { esc, sb, state } = ctx;
+  const el = document.createElement('div'); el.className = 'ritual'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', '自由打卡：' + f.name);
+  el.innerHTML = `<div class="ritual-card">
+    <div><div class="kicker">自由打卡</div><div class="h2">${esc(f.name)}</div></div>
+    <label class="photo-pick" for="fcPhoto"><span id="fcLabel">📷 拍一張你吃的${esc(f.name)}（必拍）</span><input id="fcPhoto" type="file" accept="image/*" capture="environment" hidden></label>
+    <label class="field"><span class="note">店名（選填，最多 20 字）</span><input id="fcShop" maxlength="20" placeholder="例如：巷口那家燒肉飯" autocomplete="off"></label>
+    <button class="btn btn-primary" id="fcGo" disabled>點亮這一格</button>
+    <p class="note" style="margin:0">會記錄你打卡時的位置（只用來確認在高雄），照片只有你自己看得到；店名會匿名累積成「玩家推薦」。</p>
+    <button class="btn btn-ghost" id="fcCancel">先不要</button></div>`;
+  document.body.appendChild(el);
+  let photo = null;
+  const go = el.querySelector('#fcGo');
+  el.querySelector('#fcCancel').addEventListener('click', () => el.remove());
+  el.querySelector('#fcPhoto').addEventListener('change', (e) => {
+    photo = e.target.files?.[0] || null; go.disabled = !photo;
+    el.querySelector('#fcLabel').textContent = photo ? '📷 照片好了（點一下可換）' : `📷 拍一張你吃的${f.name}（必拍）`;
+  });
+  go.addEventListener('click', async () => {
+    const busy = (t) => { go.disabled = true; go.textContent = t; };
+    const reset = () => { go.disabled = !photo; go.textContent = '點亮這一格'; };
+    try {
+      busy('定位中…');
+      const fix = await locate({ wantAcc: 50, timeout: 10000 });
+      busy('上傳照片…');
+      const blob = await cleanPhoto(photo);
+      const path = `${state.session.user.id}/${new Date().toISOString().slice(0, 10)}-${crypto.randomUUID()}.jpg`;
+      const up = await sb.storage.from('checkins').upload(path, blob, { contentType: 'image/jpeg', upsert: false });
+      if (up.error) { reset(); return toast('照片上傳失敗，再試一次。'); }
+      busy('點亮中…');
+      const { data, error } = await sb.rpc('flavor_checkin', { p_flavor: f.id, p_shop: el.querySelector('#fcShop').value, p_lat: fix.lat, p_lng: fix.lng, p_accuracy: fix.acc, p_photo: path });
+      if (error) throw error;
+      if (!data.ok) { reset(); return toast(FREE_REJECT[data.code] || '打卡沒有成功，再試一次。'); }
+      el.remove();
+      state.profile.xp = (state.profile.xp || 0) + data.xp;
+      await Promise.all([loadBoard(true), loadMemories(true)]).catch(() => {});
+      freeRitual(f, data, URL.createObjectURL(photo));
+    } catch (e) { reset(); toast(e?.code != null && e.code <= 3 ? gpsError(e) : '打卡失敗：' + (e.message || e)); }
+  });
+}
+const FREE_REJECT = {
+  need_photo: '要拍一張照片才能點亮喔。', not_in_kaohsiung: '目前只開放高雄，回到高雄再來打卡吧！',
+  gps_inaccurate: '定位不夠準，到空曠一點的地方再試。', too_soon: '這一格 3 小時內打過卡了，晚點再來。',
+  daily_limit: '今天的自由打卡次數用完了（每天 10 次），明天再來！', locked: '這一格還沒解鎖。',
+};
+function freeRitual(f, r, photoUrl) {
+  const { esc, state } = ctx;
+  const el = document.createElement('div'); el.className = 'ritual'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', '打卡成功');
+  el.innerHTML = `<div class="ritual-card">
+    <img class="ritual-photo" src="${photoUrl}" alt="你拍的照片">
+    ${r.flavor_new ? `<div class="flavor-lit">${artImg(f.art)}<div><div class="kicker">味道帖點亮一格</div><b>${esc(f.name)}</b>
+      <span class="note">${litCount()}/12・吃遍 12 格就是美食之王</span></div></div>` : ''}
+    ${r.flavor_new && r.food_king ? `<div class="flavor-lit king"><span class="crown" aria-hidden="true">王</span><div><div class="kicker">成就解鎖</div><b>美食之王</b><span class="note">12 格味道全部點亮！隱藏的第 13 格出現了。</span></div></div>` : ''}
+    <div class="h2" style="text-align:center">${r.flavor_new ? '點亮了！' : '又吃了一碗！'}</div>
+    <p class="muted" style="text-align:center;margin:0">收進美食回憶　<b style="color:var(--sunset)">+${r.xp} 經驗</b></p>
+    <div class="row" style="gap:10px;align-items:center;justify-content:center">${catSVG(state.profile.cat_coat, 54)}<div class="bubble" style="max-width:220px">${esc(state.profile.cat_name)}：${r.flavor_new ? '這一格亮起來了！' : '好吃的東西吃幾次都不嫌多。'}</div></div>
+    <button class="btn btn-primary" id="frOk">好</button></div>`;
+  document.body.appendChild(el); navigator.vibrate?.(40); el.querySelector('#frOk').focus();
+  el.querySelector('#frOk').addEventListener('click', () => { el.remove(); if (document.querySelector('.passport')) passport(); });
 }
 
 // ───────── 共用 ─────────
