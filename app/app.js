@@ -12,7 +12,7 @@ if (/ Line\//.test(navigator.userAgent) && !new URLSearchParams(location.search)
   const u = new URL(location.href); u.searchParams.set('openExternalBrowser', '1'); location.replace(u.toString());
 }
 const app = document.getElementById('app');
-const APP_VERSION = 'v7';
+const APP_VERSION = 'v8';
 // 信裡連結失敗（過期、或在別的瀏覽器開）時，提示改用驗證碼，並清掉網址上的參數
 const linkErr = (() => {
   const p = new URLSearchParams(location.search), h = new URLSearchParams(location.hash.slice(1));
@@ -46,8 +46,18 @@ function welcome() {
       <h2 class="h2">一起去點亮高雄</h2>
       <p class="muted" style="margin:0">去玩、去吃、拍照打卡，每個地方都會在你的護照上留下一枚章。你的貓蓋蓋也會偷偷跑去景點，等你去把牠抓回來。</p>
       <button class="btn btn-primary" id="go">開始冒險</button>
+      <button class="linkbtn" id="haveAcct" style="align-self:center">已經有帳號？用 Email 登入</button>
     </div></section>`);
-  on('#go', 'click', login);
+  on('#go', 'click', startGuest);
+  on('#haveAcct', 'click', login);
+}
+
+// 訪客模式：不用 Email 直接開始，進度存在這支手機；之後可在設定綁定 Email 保留
+async function startGuest() {
+  const b = app.querySelector('#go'); if (b) { b.disabled = true; b.textContent = '準備中…'; }
+  const { data, error } = await sb.auth.signInAnonymously();
+  if (error || !data.session) { return login(); } // 後台尚未開啟訪客登入時，退回 Email 登入
+  state.session = data.session; route();
 }
 
 function login() {
@@ -212,12 +222,35 @@ function settings() {
   render(`<section class="screen pad stack">
     <div class="row" style="justify-content:space-between"><h1 class="h2">設定</h1><button class="iconbtn" id="close" aria-label="關閉">✕</button></div>
     <div class="row">${avatarSVG(p.avatar, 72)}${catSVG(p.cat_coat, 60)}<div><div class="t" style="font-size:20px;font-weight:700">${esc(p.display_name)}</div><div class="muted">和${esc(p.cat_name)}一起冒險中</div></div></div>
-    <p class="note">登入帳號：${esc(state.session.user.email || '')}</p>
+    ${state.session.user.is_anonymous ? `
+    <div class="card-link" style="flex-direction:column;align-items:stretch;gap:8px">
+      <div class="t" style="font-size:16px;font-weight:700">你現在是訪客</div>
+      <p class="note" style="margin:0">進度只存在這支手機的這個瀏覽器。綁定 Email 後，換手機或之後上架的 App 都能用同一個帳號接著玩。</p>
+      <form id="bindForm" class="stack" novalidate><input id="bindEmail" class="field" type="email" inputmode="email" autocomplete="email" placeholder="you@example.com" aria-label="Email"><button class="btn btn-primary" type="submit">綁定 Email</button></form>
+      <div id="bindMsg" role="status"></div>
+    </div>` : `<p class="note">登入帳號：${esc(state.session.user.email || '')}</p>`}
     <button class="btn btn-ghost" id="logout">登出</button>
     <p class="note">綁定 LINE／Google、刪除帳號與修改外觀，會在後續版本加入。</p>
   </section>`);
   on('#close', 'click', home);
-  on('#logout', 'click', async () => { await sb.auth.signOut(); state.session = null; state.profile = null; welcome(); });
+  on('#bindForm', 'submit', async (e) => {
+    e.preventDefault();
+    const email = app.querySelector('#bindEmail').value.trim(), out = app.querySelector('#bindMsg');
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { out.innerHTML = '<div class="msg err">Email 格式好像不太對。</div>'; return; }
+    const { error } = await sb.auth.updateUser({ email }, { emailRedirectTo: redirectTo });
+    out.innerHTML = error ? `<div class="msg err">綁定失敗：${esc(error.message)}</div>` : '<div class="msg">已寄出確認信，到信箱點連結就完成綁定，進度會保留。</div>';
+  });
+  on('#logout', 'click', async () => {
+    if (state.session.user.is_anonymous && !confirmGuestLogout()) return; await sb.auth.signOut(); state.session = null; state.profile = null; welcome(); });
+}
+
+// 訪客登出等於丟掉進度，先在畫面上提醒（不用 confirm 對話框）
+let guestLogoutArmed = false;
+function confirmGuestLogout() {
+  if (guestLogoutArmed) return true;
+  guestLogoutArmed = true;
+  const b = app.querySelector('#logout'); if (b) b.textContent = '訪客登出後進度會消失，確定的話再按一次';
+  return false;
 }
 
 // ───────── 啟動 ─────────
