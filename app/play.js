@@ -430,6 +430,7 @@ export async function passport() {
     const approved = (reps || []).filter((r) => r.status === 'approved').length;
     app().querySelector('#pp').innerHTML = `
       <div class="stats" style="margin-bottom:14px"><div style="background:#F6EED8"><b>${s.stamped}</b><span>入境章</span></div><div style="background:#EEF3E6"><b>${s.pct}%</b><span>港都探索度</span></div><div style="background:#E6EEF2"><b>${ds.filter((d) => list.some((p) => p.district_id === d.id && p.stamped)).length}/${ds.length}</b><span>點亮的區</span></div></div>
+      ${bigMap(ds, list)}
       ${flavorPage(has('food_king'))}
       ${memoryPage(list)}
       <article class="page">
@@ -441,7 +442,7 @@ export async function passport() {
       </article>
       ${ds.map((d) => {
         const ps = list.filter((p) => p.district_id === d.id); const got = ps.filter((p) => p.stamped).length;
-        return `<article class="page ${got ? 'lit' : ''}">
+        return `<article class="page ${got ? 'lit' : ''}" id="d-${d.id}">
           <header class="row" style="justify-content:space-between;align-items:baseline"><h2 class="h2" style="font-size:20px">${esc(d.name)}</h2><span class="note">${got}/${ps.length}</span></header>
           ${d.tagline ? `<p class="note" style="margin:2px 0 10px">${esc(d.tagline)}</p>` : ''}
           ${ps.length ? `<div class="slots">${ps.map((p) => memories[p.id]
@@ -464,6 +465,8 @@ export async function passport() {
         <ul class="placelist">${reps.map((r) => `<li class="reprow"><span style="flex:1">${esc(r.places?.name || '')}・${esc((REPORT_KINDS.find((k) => k[0] === r.kind) || [, '其他'])[1])}</span>
           <span class="tag ${r.status === 'approved' ? 'done' : r.status === 'rejected' ? 'no' : ''}">${{ pending: '審核中', approved: '已採用 +20', rejected: '未採用' }[r.status]}</span></li>`).join('')}</ul>
       </article>` : ''}`;
+    app().querySelectorAll('[data-goto]').forEach((b) => b.addEventListener('click', () =>
+      document.getElementById('d-' + b.dataset.goto)?.scrollIntoView({ behavior: 'smooth', block: 'start' })));
     app().querySelectorAll('[data-mem]').forEach((b) => b.addEventListener('click', () => {
       const p = list.find((x) => x.id === b.dataset.mem); photoView(p.name, memories[p.id].url, memories[p.id].at);
     }));
@@ -478,6 +481,29 @@ export async function passport() {
   } catch (e) {
     app().querySelector('#pp').innerHTML = `<div class="msg err">讀取失敗：${esc(e.message)}</div>`;
   }
+}
+
+// ───────── 港都全圖：12 區手繪總覽，去過的區從灰變彩色 ─────────
+const DISTRICT_ART = {
+  'kh-zuoying': ['lm-dragon-tiger', 60, 9], 'kh-niaosong': ['lm-pavilion', 85, 17], 'kh-gushan': ['lm-sizihwan', 20, 18],
+  'kh-sanmin': ['lm-station', 70, 25], 'kh-yancheng': ['lm-pier2', 17, 41], 'kh-qianjin': ['lm-park', 38, 36],
+  'kh-xinxing': ['lm-dome', 56, 47], 'kh-fengshan': ['lm-weiwuying', 84, 43], 'kh-lingya': ['lm-tower85', 43, 56],
+  'kh-cijin': ['lm-lighthouse', 21, 70], 'kh-qianzhen': ['lm-fishing-port', 52, 79], 'kh-xiaogang': ['lm-airport', 72, 89],
+};
+function bigMap(ds, list) {
+  const { esc } = ctx;
+  const lit = ds.filter((d) => list.some((p) => p.district_id === d.id && p.stamped)).length;
+  return `<article class="page bigmap-page">
+    <header class="row" style="justify-content:space-between;align-items:baseline"><h2 class="h2" style="font-size:20px">港都全圖</h2>
+      <span class="note">點亮 ${lit}/${ds.length} 區</span></header>
+    <div class="bigmap" style="background-image:url(art/map-bg.webp?v=${ART_V})">
+      ${ds.map((d) => { const a = DISTRICT_ART[d.id]; if (!a) return '';
+        const ps = list.filter((p) => p.district_id === d.id); const got = ps.filter((p) => p.stamped).length;
+        return `<button class="bm-node ${got ? 'lit' : ''}" style="left:${a[1]}%;top:${a[2]}%" data-goto="${d.id}" aria-label="${esc(d.name)}，${got}/${ps.length}">
+          ${artImg(a[0])}<span class="bm-name">${esc(d.name)}</span><span class="bm-count">${ps.length ? `${got}/${ps.length}` : '整理中'}</span></button>`; }).join('')}
+    </div>
+    <p class="note" style="margin:8px 0 0">在一個區蓋到第一個章，那一區就會亮起來。點一下可以翻到那一區的護照頁。</p>
+  </article>`;
 }
 
 // ───────── 我的美食回憶：打卡時拍的照片，只有自己看得到 ─────────
