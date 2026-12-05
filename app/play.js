@@ -1,7 +1,7 @@
 // 打卡之王｜地圖、打卡、護照（第 2 週）
 // 座標與距離判斷以伺服器 do_checkin 為準；前端的距離只用來提示。
-import * as L from './vendor/leaflet/leaflet.esm.js?v=7';
-import { catSVG } from './art.js?v=7';
+import * as L from './vendor/leaflet/leaflet.esm.js?v=10';
+import { catSVG } from './art.js?v=10';
 
 let ctx; // { sb, state, app, render, on, esc, home, nav }
 export function initPlay(c) { ctx = c; }
@@ -172,7 +172,8 @@ function placeCard(p) {
     <p class="muted" style="margin:0">${d == null ? '開啟定位後，走到 ' + p.radius_m + ' 公尺內就能打卡。' : inRange ? '你已經在範圍內了，可以打卡！' : `距離約 ${fmtDist(d)}，走到 ${p.radius_m} 公尺內就能打卡。`}</p>
     <label class="photo-pick" for="photo"><span id="photoLabel">📷 拍一張照片（可略過）</span><input id="photo" type="file" accept="image/*" capture="environment" hidden></label>
     <button class="btn btn-primary" id="doCheck">${ctx.state.demo ? '示範蓋章（逛逛模式不會存）' : p.stamped ? '再來一次（+5）' : '打卡蓋章'}</button>
-    <p class="note" style="margin:0">照片只有你自己看得到，上傳前會移除拍攝位置等個人資訊。</p>`;
+    <p class="note" style="margin:0">照片只有你自己看得到，上傳前會移除拍攝位置等個人資訊。</p>
+    <button class="linkbtn" id="report" style="align-self:flex-start">資訊不對？回報給我們</button>`;
   let photo = null;
   body.querySelector('#back').addEventListener('click', () => drawer(places));
   body.querySelector('#photo').addEventListener('change', (e) => {
@@ -180,6 +181,7 @@ function placeCard(p) {
     body.querySelector('#photoLabel').textContent = photo ? '📷 已選好照片（點一下可換）' : '📷 拍一張照片（可略過）';
   });
   body.querySelector('#doCheck').addEventListener('click', () => checkin(p, photo));
+  body.querySelector('#report').addEventListener('click', () => reportForm(p));
 }
 
 async function checkin(p, photoFile) {
@@ -229,6 +231,53 @@ const REJECT = {
   no_profile: () => '請先完成建立角色。',
   bad_location: () => '位置資料怪怪的，重新定位再試一次。',
 };
+
+// ───────── 回報地點資訊 ─────────
+const REPORT_KINDS = [
+  ['closed', '已經歇業了', null], ['paused', '暫停營業／整修中', null], ['hours', '營業時間不對', '正確的營業時間，例如「週二至日 07:00–13:00」'],
+  ['renamed', '改名了', '現在的店名'], ['moved', '位置不對／搬家了', '新地址或怎麼找'], ['other', '其他', null],
+];
+function reportForm(p) {
+  const { esc, state } = ctx;
+  const body = app().querySelector('#drawerBody');
+  if (state.demo) { toast('逛逛模式不能回報，開始真正的冒險後就可以囉。'); return; }
+  body.innerHTML = `
+    <div class="row" style="justify-content:space-between"><button class="linkbtn" id="back">← 回地點</button></div>
+    <div><div class="kicker">回報・${esc(p.name)}</div><div class="h2" style="font-size:20px">哪裡不對呢？</div></div>
+    <form id="rf" class="stack" novalidate>
+      <fieldset class="kinds"><legend class="sr">回報類型</legend>${REPORT_KINDS.map(([k, label], i) => `
+        <label class="kind"><input type="radio" name="kind" value="${k}" ${i === 0 ? 'checked' : ''}><span>${label}</span></label>`).join('')}</fieldset>
+      <div id="propWrap" hidden><label for="prop" class="note" id="propLabel"></label><input id="prop" class="field" maxlength="120"></div>
+      <label for="rnote" class="note">補充說明（可略過）：例如你什麼時候看到的、門口公告寫什麼</label>
+      <textarea id="rnote" class="field" rows="3" maxlength="300"></textarea>
+      <button class="btn btn-primary" type="submit">送出回報</button>
+      <p class="note" style="margin:0">我們確認後就會更新資料。回報被採用會得到 20 點經驗，也許還有別的驚喜。</p>
+    </form>`;
+  const sync = () => {
+    const k = body.querySelector('input[name=kind]:checked').value, def = REPORT_KINDS.find((x) => x[0] === k);
+    body.querySelector('#propWrap').hidden = !def[2];
+    body.querySelector('#propLabel').textContent = def[2] || '';
+  };
+  body.querySelectorAll('input[name=kind]').forEach((r) => r.addEventListener('change', sync)); sync();
+  body.querySelector('#back').addEventListener('click', () => placeCard(p));
+  body.querySelector('#rf').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = e.target.querySelector('button[type=submit]'); btn.disabled = true; btn.textContent = '送出中…';
+    const kind = body.querySelector('input[name=kind]:checked').value;
+    const prop = body.querySelector('#propWrap').hidden ? null : body.querySelector('#prop').value;
+    const { data, error } = await ctx.sb.rpc('submit_report', { p_place: p.id, p_kind: kind, p_note: body.querySelector('#rnote').value, p_proposed: prop });
+    if (error || !data?.ok) {
+      btn.disabled = false; btn.textContent = '送出回報';
+      return toast({ already_pending: '這個地點你已經回報過，還在審核中，謝謝你！', daily_limit: '今天回報好多了，明天再繼續吧！' }[data?.code] || '回報沒有送出，再試一次。');
+    }
+    body.innerHTML = `<div class="stack" style="align-items:center;text-align:center;padding:8px 0">
+      ${catSVG(state.profile.cat_coat, 64)}
+      <div class="h2" style="font-size:20px">收到了！</div>
+      <p class="muted" style="margin:0">${esc(state.profile.cat_name)}：我去幫你看看！<br>審核進度可以在「護照 → 我的回報」看到。</p>
+      <button class="btn btn-ghost" id="done">回地點</button></div>`;
+    body.querySelector('#done').addEventListener('click', () => placeCard(p));
+  });
+}
 
 // 用 canvas 重畫一次：縮到 1600px、轉 JPEG，原檔的 EXIF（含 GPS）就不會被帶上去
 async function cleanPhoto(file) {
@@ -294,6 +343,12 @@ export async function passport() {
   try {
     const [list, ds] = await Promise.all([places ? Promise.resolve(places) : loadPlaces(lastFix), loadDistricts()]);
     const s = await summary();
+    const [{ data: ach }, { data: reps }] = ctx.state.demo ? [{ data: [] }, { data: [] }] : await Promise.all([
+      ctx.sb.from('achievements').select('code, earned_at'),
+      ctx.sb.from('place_reports').select('kind, status, created_at, places(name)').order('created_at', { ascending: false }).limit(20),
+    ]);
+    const has = (c) => (ach || []).some((a) => a.code === c);
+    const approved = (reps || []).filter((r) => r.status === 'approved').length;
     app().querySelector('#pp').innerHTML = `
       <div class="stats" style="margin-bottom:14px"><div style="background:#F6EED8"><b>${s.stamped}</b><span>入境章</span></div><div style="background:#EEF3E6"><b>${s.pct}%</b><span>港都探索度</span></div><div style="background:#E6EEF2"><b>${ds.filter((d) => list.some((p) => p.district_id === d.id && p.stamped)).length}/${ds.length}</b><span>點亮的區</span></div></div>
       ${ds.map((d) => {
@@ -303,7 +358,20 @@ export async function passport() {
           ${d.tagline ? `<p class="note" style="margin:2px 0 10px">${esc(d.tagline)}</p>` : ''}
           ${ps.length ? `<div class="slots">${ps.map((p) => `<div class="slot ${p.stamped ? 'got' : ''}"><span class="ink">${p.stamped ? '印' : ''}</span><span class="nm">${esc(p.name)}</span></div>`).join('')}</div>` : '<p class="note">這一區的地點整理中。</p>'}
         </article>`;
-      }).join('')}`;
+      }).join('')}
+      <article class="page">
+        <header><h2 class="h2" style="font-size:20px">成就</h2></header>
+        <div class="slots">
+          <div class="slot ${has('report_king') ? 'got' : ''}"><span class="ink">${has('report_king') ? '王' : '?'}</span>
+            <span class="nm">${has('report_king') ? '回報之王' : '？？？'}</span></div>
+        </div>
+        ${has('report_king') ? '<p class="note" style="margin:8px 0 0">你的回報讓港都地圖更準確，謝謝你！</p>' : approved ? `<p class="note" style="margin:8px 0 0">好像有什麼正在靠近…（${approved}/5）</p>` : ''}
+      </article>
+      ${(reps || []).length ? `<article class="page">
+        <header><h2 class="h2" style="font-size:20px">我的回報</h2></header>
+        <ul class="placelist">${reps.map((r) => `<li class="reprow"><span style="flex:1">${esc(r.places?.name || '')}・${esc((REPORT_KINDS.find((k) => k[0] === r.kind) || [, '其他'])[1])}</span>
+          <span class="tag ${r.status === 'approved' ? 'done' : r.status === 'rejected' ? 'no' : ''}">${{ pending: '審核中', approved: '已採用 +20', rejected: '未採用' }[r.status]}</span></li>`).join('')}</ul>
+      </article>` : ''}`;
   } catch (e) {
     app().querySelector('#pp').innerHTML = `<div class="msg err">讀取失敗：${esc(e.message)}</div>`;
   }

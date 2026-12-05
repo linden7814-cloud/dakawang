@@ -176,3 +176,10 @@ button.card-link { border: 1.5px dashed rgba(122,90,62,.35); font: inherit; colo
 
 .demo-banner { width: 100%; border: 1.5px dashed rgba(181,85,46,.5); background: #FCEDE4 var(--paper-tex); color: #8A3F1E; border-radius: 12px; padding: 9px 12px; font: inherit; font-size: 13px; text-align: left; display: flex; justify-content: space-between; gap: 8px; }
 .demo-banner b { color: var(--sunset); white-space: nowrap; }
+
+.kinds { border: 0; padding: 0; margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.kind { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 10px; border-radius: 12px; border: 1px solid rgba(122,90,62,.25); background: var(--paper) var(--paper-tex); font-size: 14px; }
+.kind:has(input:checked) { border-color: var(--sunset); background-color: #FCEDE4; }
+textarea.field { resize: vertical; font: inherit; }
+.reprow { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px dashed rgba(122,90,62,.2); font-size: 14px; }
+.tag.no { background: #EEE; color: #888; }
