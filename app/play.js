@@ -289,6 +289,22 @@ async function cleanPhoto(file) {
   return await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.82));
 }
 
+// ───────── 景點明信片：第一次在有插畫的景點蓋章就送一張 ─────────
+export const POSTCARDS = {
+  post_river: { img: 'aihe', line: '愛河的晚風，把城市的燈都吹亮了。' },
+  post_pier2: { img: 'pier2', line: '倉庫變成了畫廊，港邊的風還是一樣鹹。' },
+  post_consulate: { img: 'consulate', line: '紅磚坡道上，看得見整個港口。' },
+  post_xiziwan: { img: 'sizihwan', line: '西子灣的夕陽，每天都不一樣。' },
+  post_lotus: { img: 'lotus', line: '從龍喉進、虎口出，據說會轉運。' },
+  post_qijin: { img: 'cijin-ferry', line: '搭渡輪過去，五分鐘就是另一個世界。' },
+  post_cijin_beach: { img: 'cijin-beach', line: '黑沙灘、海風，還有一整片天空。' },
+};
+const postcardHTML = (p, big) => {
+  const c = POSTCARDS[p.art_key]; if (!c) return '';
+  return `<figure class="postcard ${big ? 'big' : ''}"><img src="art/scene-${c.img}.webp?v=4" alt="${ctx.esc(p.name)}的手繪明信片" loading="lazy">
+    <figcaption><b>${ctx.esc(p.name)}</b><span>${ctx.esc(c.line)}</span></figcaption></figure>`;
+};
+
 // ───────── 蓋章儀式 ─────────
 // 名稱排在章中央：6 字內一行，較長的拆兩行，字級跟著縮，不壓到外圈文字
 function stampName(name) {
@@ -317,6 +333,7 @@ function stampRitual(p, r, photoUrl) {
           <text x="100" y="146" text-anchor="middle" font-size="13" fill="currentColor">${date}</text>
         </svg>
       </div>
+      ${r.first && POSTCARDS[p.art_key] ? `<div class="pc-get"><div class="kicker" style="text-align:center">還得到一張明信片</div>${postcardHTML(p, true)}</div>` : ''}
       <div class="h2" style="text-align:center">${r.first ? '入境成功！' : '又來玩了！'}</div>
       <p class="muted" style="text-align:center;margin:0">${r.first ? `收集到「${esc(p.name)}」` : `${esc(p.name)} 再訪`}　<b style="color:var(--sunset)">+${r.xp} 經驗</b></p>
       <div class="ritual-prog"><span>${esc(p.district_name)}</span><div class="bar"><i style="width:${Math.round(r.district_stamps / Math.max(r.district_total, 1) * 100)}%"></i></div><span>${r.district_stamps}/${r.district_total}</span></div>
@@ -351,6 +368,13 @@ export async function passport() {
     const approved = (reps || []).filter((r) => r.status === 'approved').length;
     app().querySelector('#pp').innerHTML = `
       <div class="stats" style="margin-bottom:14px"><div style="background:#F6EED8"><b>${s.stamped}</b><span>入境章</span></div><div style="background:#EEF3E6"><b>${s.pct}%</b><span>港都探索度</span></div><div style="background:#E6EEF2"><b>${ds.filter((d) => list.some((p) => p.district_id === d.id && p.stamped)).length}/${ds.length}</b><span>點亮的區</span></div></div>
+      <article class="page">
+        <header class="row" style="justify-content:space-between;align-items:baseline"><h2 class="h2" style="font-size:20px">明信片</h2>
+          <span class="note">${list.filter((p) => p.stamped && POSTCARDS[p.art_key]).length}/${list.filter((p) => POSTCARDS[p.art_key]).length}</span></header>
+        <div class="album">${list.filter((p) => POSTCARDS[p.art_key]).map((p) => p.stamped
+          ? `<button class="pc-thumb" data-pc="${p.id}" aria-label="看${esc(p.name)}的明信片"><img src="art/scene-${POSTCARDS[p.art_key].img}.webp?v=4" alt="" loading="lazy"><span>${esc(p.name)}</span></button>`
+          : `<div class="pc-thumb empty" aria-label="尚未收集"><span class="q">？</span><span>去${esc(p.district_name)}找找</span></div>`).join('')}</div>
+      </article>
       ${ds.map((d) => {
         const ps = list.filter((p) => p.district_id === d.id); const got = ps.filter((p) => p.stamped).length;
         return `<article class="page ${got ? 'lit' : ''}">
@@ -372,6 +396,13 @@ export async function passport() {
         <ul class="placelist">${reps.map((r) => `<li class="reprow"><span style="flex:1">${esc(r.places?.name || '')}・${esc((REPORT_KINDS.find((k) => k[0] === r.kind) || [, '其他'])[1])}</span>
           <span class="tag ${r.status === 'approved' ? 'done' : r.status === 'rejected' ? 'no' : ''}">${{ pending: '審核中', approved: '已採用 +20', rejected: '未採用' }[r.status]}</span></li>`).join('')}</ul>
       </article>` : ''}`;
+    app().querySelectorAll('[data-pc]').forEach((b) => b.addEventListener('click', () => {
+      const p = list.find((x) => x.id === b.dataset.pc);
+      const el = document.createElement('div'); el.className = 'ritual'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', p.name + '明信片');
+      el.innerHTML = `<div class="ritual-card">${postcardHTML(p, true)}<button class="btn btn-ghost" id="pcClose">收起來</button></div>`;
+      document.body.appendChild(el); el.querySelector('#pcClose').focus();
+      el.querySelector('#pcClose').addEventListener('click', () => el.remove());
+    }));
   } catch (e) {
     app().querySelector('#pp').innerHTML = `<div class="msg err">讀取失敗：${esc(e.message)}</div>`;
   }
