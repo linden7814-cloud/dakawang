@@ -1,6 +1,6 @@
 // 打卡之王｜網頁版（第 1 週：登入、取名、主角外觀、蓋蓋毛色）
 import { createClient } from './vendor/supabase.js'; // supabase-js 2.120.0，本地打包
-import { initPlay, mapScreen, passport, summary, bindNav } from './play.js?v=12';
+import { initPlay, mapScreen, passport, summary, bindNav } from './play.js?v=13';
 import { AVATAR_OPTIONS, CAT_COATS, DEFAULT_AVATAR, avatarSVG, catSVG, sceneSVG } from './art.js?v=12';
 
 const SUPABASE_URL = 'https://whseaukapkpfrctedtkp.supabase.co';
@@ -12,7 +12,7 @@ if (/ Line\//.test(navigator.userAgent) && !new URLSearchParams(location.search)
   const u = new URL(location.href); u.searchParams.set('openExternalBrowser', '1'); location.replace(u.toString());
 }
 const app = document.getElementById('app');
-const APP_VERSION = 'v12';
+const APP_VERSION = 'v13';
 // 信裡連結失敗（過期、或在別的瀏覽器開）時，提示改用驗證碼，並清掉網址上的參數
 const linkErr = (() => {
   const p = new URLSearchParams(location.search), h = new URLSearchParams(location.hash.slice(1));
@@ -290,8 +290,10 @@ if (['onboarding', 'home', 'map', 'passport'].includes(preview)) {
   try { window.__previewData = await fetch('preview-data.json').then((r) => r.ok ? r.json() : null); } catch {}
   if (window.__previewData) {
     sb.rpc = async (fn) => ({ data: window.__previewData[fn], error: null });
-    const empty = { select() { return this; }, order() { return this; }, limit() { return this; }, then(r) { return Promise.resolve({ data: [], error: null }).then(r); } };
-    sb.from = () => Object.create(empty);
+    const empty = { select() { return this; }, order() { return this; }, limit() { return this; }, not() { return this; },
+      then(r) { return Promise.resolve({ data: window.__previewData[this.t] || [], error: null }).then(r); } };
+    sb.from = (t) => Object.assign(Object.create(empty), { t });
+    sb.storage.from = () => ({ createSignedUrls: async (ps) => ({ data: ps.map((p) => ({ signedUrl: p })) }) });
   }
   state.session = { user: { id: 'preview', email: 'preview@example.com' } };
   state.draft = { display_name: '阿明', avatar: { ...DEFAULT_AVATAR }, cat_name: '蓋蓋', cat_coat: 'orange', home_area: null };
