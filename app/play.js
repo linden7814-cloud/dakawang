@@ -34,7 +34,7 @@ const demoPhotos = {};  // 逛逛模式拍的照片只留在記憶體
 async function loadMemories(force) {
   if (memories && !force) return memories;
   if (ctx.state.demo) { memories = { ...demoPhotos }; return memories; }
-  const { data, error } = await ctx.sb.from('checkins').select('id, place_id, flavor_id, shop_name, photo_path, created_at')
+  const { data, error } = await ctx.sb.from('checkins').select('id, place_id, flavor_id, shop_name, photo_path, created_at, shared')
     .not('photo_path', 'is', null).order('created_at', { ascending: false }).limit(300);
   if (error) throw error;
   const latest = {}; const free = [];
@@ -45,19 +45,28 @@ async function loadMemories(force) {
     const { data: signed } = await ctx.sb.storage.from('checkins').createSignedUrls(rows.map((r) => r.photo_path), 3600);
     (signed || []).forEach((x, i) => {
       const r = rows[i]; if (!x?.signedUrl) return;
-      if (r.place_id) memories[r.place_id] = { url: x.signedUrl, at: r.created_at };
-      else freeMemories.push({ key: r.id, flavor: r.flavor_id, name: r.shop_name, url: x.signedUrl, at: r.created_at });
+      if (r.place_id) memories[r.place_id] = { id: r.id, flavor: r.flavor_id, shared: r.shared, url: x.signedUrl, at: r.created_at };
+      else freeMemories.push({ key: r.id, id: r.id, flavor: r.flavor_id, shared: r.shared, name: r.shop_name, url: x.signedUrl, at: r.created_at });
     });
   }
   return memories;
 }
-function photoView(name, url, when) {
+async function setShared(m, on) {
+  const { data, error } = await ctx.sb.rpc('share_photo', { p_checkin: m.id, p_shared: on });
+  if (error || !data?.ok) { toast('設定沒有成功，再試一次。'); return false; }
+  m.shared = on; board = null;
+  toast(on ? '分享到味道牆了！' : '已從味道牆收回，只有你看得到。'); return true;
+}
+const SHARE_HINT = '分享後，所有玩家都看得到這張照片（只顯示暱稱和日期）。請避免拍到別人的臉。';
+function photoView(name, url, when, m) {
   const el = document.createElement('div'); el.className = 'ritual'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', name + '的照片');
   el.innerHTML = `<div class="ritual-card"><img class="ritual-photo" src="${url}" alt="你在${ctx.esc(name)}拍的照片">
     <div><div class="h2" style="font-size:22px">${ctx.esc(name)}</div>${when ? `<p class="note" style="margin:2px 0 0">${new Date(when).toLocaleDateString('zh-TW')}</p>` : ''}</div>
+    ${m?.id && m.flavor && !ctx.state.demo ? `<label class="share-toggle"><input type="checkbox" id="pvShare" ${m.shared ? 'checked' : ''}><span>分享到味道牆</span></label><p class="note" style="margin:0">${SHARE_HINT}</p>` : ''}
     <button class="btn btn-ghost" id="pvClose">收起來</button></div>`;
   document.body.appendChild(el); el.querySelector('#pvClose').focus();
   el.querySelector('#pvClose').addEventListener('click', () => el.remove());
+  el.querySelector('#pvShare')?.addEventListener('change', async (e) => { e.target.disabled = true; if (!await setShared(m, e.target.checked)) e.target.checked = !e.target.checked; e.target.disabled = false; });
 }
 let board = null;      // flavor_board 結果（味道帖）
 async function loadBoard(force) {
@@ -236,7 +245,7 @@ function placeCard(p) {
   body.querySelector('#doCheck').addEventListener('click', () => checkin(p, photo));
   body.querySelector('#report').addEventListener('click', () => reportForm(p));
   body.querySelector('#toFlavor')?.addEventListener('click', () => flavorSheet(flavorOf(p).id));
-  body.querySelector('#myPhoto')?.addEventListener('click', () => photoView(p.name, memories[p.id].url, memories[p.id].at));
+  body.querySelector('#myPhoto')?.addEventListener('click', () => photoView(p.name, memories[p.id].url, memories[p.id].at, memories[p.id]));
 }
 const flavorOf = (p) => p.flavor_id && board ? board.find((f) => f.id === p.flavor_id) : null;
 
@@ -403,12 +412,17 @@ function stampRitual(p, r, photoUrl) {
       <div class="ritual-prog"><span>${esc(p.district_name)}</span><div class="bar"><i style="width:${Math.round(r.district_stamps / Math.max(r.district_total, 1) * 100)}%"></i></div><span>${r.district_stamps}/${r.district_total}</span></div>
       <div class="row" style="gap:10px;align-items:center;justify-content:center">${catSVG(state.profile.cat_coat, 54)}<div class="bubble" style="max-width:220px">${r.first ? `${esc(state.profile.cat_name)}：哇，新的章！` : `${esc(state.profile.cat_name)}：這裡你很熟了嘛。`}</div></div>
       ${r.demo ? '<p class="note" style="text-align:center;margin:0">這是逛逛模式的示範，關掉網頁就不會留下。</p>' : ''}
+      ${photoUrl && !r.demo && r.checkin_id && p.flavor_id ? `<label class="share-toggle"><input type="checkbox" id="ritualShare"><span>把這張照片分享到味道牆</span></label><p class="note" style="margin:-6px 0 0">${SHARE_HINT}</p>` : ''}
       <button class="btn btn-primary" id="ritualOk">收進護照</button>
       ${p.kind === 'shop' && r.first && !r.demo && flavorOf(p) ? `<button class="linkbtn" id="ritualVote" style="align-self:center">看看這一格的其他店</button>` : ''}
     </div>`;
   document.body.appendChild(el);
   navigator.vibrate?.(40);
   el.querySelector('#ritualOk').focus();
+  el.querySelector('#ritualShare')?.addEventListener('change', async (e) => {
+    e.target.disabled = true; if (!await setShared({ id: r.checkin_id }, e.target.checked)) e.target.checked = !e.target.checked; e.target.disabled = false;
+    loadMemories(true).catch(() => {});
+  });
   el.querySelector('#ritualOk').addEventListener('click', () => { el.remove(); state.demo ? (map && drawPlaces(places), drawer(places)) : mapScreen(); });
   el.querySelector('#ritualVote')?.addEventListener('click', () => { el.remove(); flavorSheet(p.flavor_id); });
 }
@@ -474,10 +488,10 @@ export async function passport() {
     app().querySelectorAll('[data-goto]').forEach((b) => b.addEventListener('click', () =>
       document.getElementById('d-' + b.dataset.goto)?.scrollIntoView({ behavior: 'smooth', block: 'start' })));
     app().querySelectorAll('[data-mem]').forEach((b) => b.addEventListener('click', () => {
-      const p = list.find((x) => x.id === b.dataset.mem); photoView(p.name, memories[p.id].url, memories[p.id].at);
+      const p = list.find((x) => x.id === b.dataset.mem); photoView(p.name, memories[p.id].url, memories[p.id].at, memories[p.id]);
     }));
     app().querySelectorAll('.passport [data-free]').forEach((b) => b.addEventListener('click', () => {
-      const m = freeMemories.find((x) => x.key === b.dataset.free); photoView(m.name || '美食回憶', m.url, m.at);
+      const m = freeMemories.find((x) => x.key === b.dataset.free); photoView(m.name || '美食回憶', m.url, m.at, m);
     }));
     app().querySelectorAll('[data-flavor]').forEach((b) => b.addEventListener('click', () => flavorSheet(b.dataset.flavor)));
     app().querySelectorAll('[data-pc]').forEach((b) => b.addEventListener('click', () => {
@@ -561,6 +575,7 @@ async function flavorSheet(id) {
     ${state.demo ? '<p class="msg" style="margin:0">逛逛模式不能打卡。登入後，吃到這個味道拍張照就能點亮。</p>'
       : `<button class="btn btn-primary" id="freeCheck">📷 我正在吃！拍照點亮這一格</button>`}
     ${mine.length ? `<div class="memories small">${mine.slice(0, 6).map((m) => `<button class="mem" data-free="${m.key}"><img src="${m.url}" alt=""><span>${esc(m.name || f.name)}</span></button>`).join('')}</div>` : ''}
+    <div id="wall"><div class="kicker">味道牆</div><p class="note" style="margin:4px 0 0">讀取大家的照片…</p></div>
     <div><div class="kicker">不知道去哪吃？從這幾家開始</div>
       <ul class="placelist">${f.shops.map((s) => `<li class="vote-row ${s.stamped ? 'got' : ''}">
         ${memories?.[s.id] ? `<img class="mark photo" src="${memories[s.id].url}" alt="">` : `<span class="mark" aria-hidden="true">${s.stamped ? '印' : ''}</span>`}
@@ -575,7 +590,52 @@ async function flavorSheet(id) {
   document.body.appendChild(el); el.querySelector('#fsClose').focus();
   el.querySelector('#fsClose').addEventListener('click', () => el.remove());
   el.querySelector('#freeCheck')?.addEventListener('click', () => { el.remove(); freeCheckForm(f); });
-  el.querySelectorAll('[data-free]').forEach((b) => b.addEventListener('click', () => { const m = freeMemories.find((x) => x.key === b.dataset.free); photoView(m.name || f.name, m.url, m.at); }));
+  el.querySelectorAll('[data-free]').forEach((b) => b.addEventListener('click', () => { const m = freeMemories.find((x) => x.key === b.dataset.free); photoView(m.name || f.name, m.url, m.at, m); }));
+  drawWall(el.querySelector('#wall'), f).catch(() => { el.querySelector('#wall').innerHTML = '<div class="kicker">味道牆</div><p class="note">照片讀取失敗。</p>'; });
+}
+const REPORT_REASONS = [['not_food', '跟這個味道無關'], ['indecent', '不雅或令人不舒服'], ['face', '拍到我或別人的臉'], ['other', '其他']];
+async function drawWall(box, f) {
+  const { esc, sb, state } = ctx;
+  const { data, error } = await sb.rpc('flavor_wall', { p_flavor: f.id, p_limit: 30 });
+  if (error) throw error;
+  const items = data || [];
+  if (!items.length) { box.innerHTML = '<div class="kicker">味道牆</div><p class="note" style="margin:4px 0 0">還沒有人分享。打卡時勾「分享到味道牆」，你就是第一張！</p>'; return; }
+  const { data: signed } = await sb.storage.from('checkins').createSignedUrls(items.map((w) => w.path), 3600);
+  items.forEach((w, i) => { w.url = signed?.[i]?.signedUrl; });
+  const shown = items.filter((w) => w.url);
+  box.innerHTML = `<div class="kicker">味道牆・${shown.length} 張</div>
+    <div class="wall">${shown.map((w) => `<figure class="wall-card" data-w="${w.id}">
+      <img src="${w.url}" alt="${esc(w.who)}分享的${esc(f.name)}" loading="lazy">
+      <figcaption><span class="who">${esc(w.who)}${w.shop ? '・' + esc(w.shop) : ''}</span><span class="note">${w.day}</span></figcaption>
+      <div class="wall-acts">
+        <button class="like ${w.liked ? 'on' : ''}" data-like="${w.id}" ${w.mine ? 'disabled title="自己的照片"' : ''} aria-pressed="${w.liked}" aria-label="喜歡">${w.liked ? '♥' : '♡'} <b>${w.likes}</b></button>
+        ${w.mine ? '<span class="note">你的照片</span>' : `<button class="more" data-report="${w.id}" aria-label="檢舉這張照片">檢舉</button>`}
+      </div></figure>`).join('')}</div>`;
+  box.querySelectorAll('[data-like]').forEach((b) => b.addEventListener('click', async () => {
+    if (state.demo || !state.session) return toast('登入後就能按喜歡。');
+    const w = shown.find((x) => x.id === b.dataset.like); const want = !w.liked;
+    b.disabled = true;
+    const { data: r, error: e } = await sb.rpc('like_photo', { p_checkin: w.id, p_like: want });
+    b.disabled = false;
+    if (e || !r?.ok) return toast('沒有成功，再試一次。');
+    w.liked = want; w.likes = r.likes;
+    b.classList.toggle('on', want); b.setAttribute('aria-pressed', want); b.innerHTML = `${want ? '♥' : '♡'} <b>${w.likes}</b>`;
+  }));
+  box.querySelectorAll('[data-report]').forEach((b) => b.addEventListener('click', () => {
+    if (state.demo || !state.session) return toast('登入後才能檢舉。');
+    const d = document.createElement('div'); d.className = 'ritual'; d.setAttribute('role', 'dialog'); d.setAttribute('aria-label', '檢舉照片');
+    d.innerHTML = `<div class="ritual-card"><div class="h2" style="font-size:22px">這張照片怎麼了？</div>
+      <div class="kinds">${REPORT_REASONS.map(([k, t]) => `<button class="tag kind" data-r="${k}">${t}</button>`).join('')}</div>
+      <p class="note" style="margin:0">被 3 位玩家檢舉的照片會先自動隱藏，再由我們確認。</p>
+      <button class="btn btn-ghost" id="rpClose">取消</button></div>`;
+    document.body.appendChild(d);
+    d.querySelector('#rpClose').addEventListener('click', () => d.remove());
+    d.querySelectorAll('[data-r]').forEach((k) => k.addEventListener('click', async () => {
+      const { data: r } = await sb.rpc('report_photo', { p_checkin: b.dataset.report, p_reason: k.dataset.r });
+      d.remove(); toast(r?.ok ? '收到了，謝謝你幫忙維護味道牆。' : '檢舉沒有送出，再試一次。');
+      if (r?.ok) b.closest('.wall-card').classList.add('reported');
+    }));
+  }));
 }
 
 // 自由打卡：任何一家店都行，照片必拍（照片就是你的紀錄）
@@ -586,8 +646,10 @@ function freeCheckForm(f) {
     <div><div class="kicker">自由打卡</div><div class="h2">${esc(f.name)}</div></div>
     <label class="photo-pick" for="fcPhoto"><span id="fcLabel">📷 拍一張你吃的${esc(f.name)}（必拍）</span><input id="fcPhoto" type="file" accept="image/*" capture="environment" hidden></label>
     <label class="field"><span class="note">店名（選填，最多 20 字）</span><input id="fcShop" maxlength="20" placeholder="例如：巷口那家燒肉飯" autocomplete="off"></label>
+    <label class="share-toggle"><input type="checkbox" id="fcShare"><span>分享到味道牆</span></label>
+    <p class="note" style="margin:-6px 0 0">${SHARE_HINT}</p>
     <button class="btn btn-primary" id="fcGo" disabled>點亮這一格</button>
-    <p class="note" style="margin:0">會記錄你打卡時的位置（只用來確認在高雄），照片只有你自己看得到；店名會匿名累積成「玩家推薦」。</p>
+    <p class="note" style="margin:0">會記錄打卡位置（只用來確認在高雄，不會公開）。沒勾分享的話，照片只有你自己看得到；店名會匿名累積成「玩家推薦」。</p>
     <button class="btn btn-ghost" id="fcCancel">先不要</button></div>`;
   document.body.appendChild(el);
   let photo = null;
@@ -612,7 +674,9 @@ function freeCheckForm(f) {
       const { data, error } = await sb.rpc('flavor_checkin', { p_flavor: f.id, p_shop: el.querySelector('#fcShop').value, p_lat: fix.lat, p_lng: fix.lng, p_accuracy: fix.acc, p_photo: path });
       if (error) throw error;
       if (!data.ok) { reset(); return toast(FREE_REJECT[data.code] || '打卡沒有成功，再試一次。'); }
+      const share = el.querySelector('#fcShare').checked;
       el.remove();
+      if (share && data.checkin_id) await ctx.sb.rpc('share_photo', { p_checkin: data.checkin_id, p_shared: true }).catch(() => {});
       state.profile.xp = (state.profile.xp || 0) + data.xp;
       await Promise.all([loadBoard(true), loadMemories(true)]).catch(() => {});
       freeRitual(f, data, URL.createObjectURL(photo));
