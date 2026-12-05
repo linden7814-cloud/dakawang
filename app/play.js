@@ -704,6 +704,59 @@ function freeRitual(f, r, photoUrl) {
   el.querySelector('#frOk').addEventListener('click', () => { el.remove(); if (document.querySelector('.passport')) passport(); });
 }
 
+// ───────── 管理審核（只有管理員看得到） ─────────
+const REPORT_TEXT = { not_food: '無關', indecent: '不雅', face: '拍到臉', other: '其他' };
+export async function adminScreen() {
+  const { render, esc, sb } = ctx;
+  render(`<section class="screen pad stack admin">
+    <div class="row" style="justify-content:space-between"><h1 class="h2">管理審核</h1><button class="iconbtn" id="adClose" aria-label="關閉">✕</button></div>
+    <div id="ad"><p class="muted">讀取中…</p></div>
+  </section>`);
+  ctx.app.querySelector('#adClose').addEventListener('click', () => ctx.home());
+  const box = ctx.app.querySelector('#ad');
+  const { data, error } = await sb.rpc('admin_queue');
+  if (error || !data?.ok) { box.innerHTML = `<div class="msg err">${error ? esc(error.message) : '這個帳號沒有管理權限。'}</div>`; return; }
+  const kindText = (k) => (REPORT_KINDS.find((x) => x[0] === k) || [, k])[1];
+  let urls = {};
+  if (data.photos.length) {
+    const { data: signed } = await sb.storage.from('checkins').createSignedUrls(data.photos.map((p) => p.path), 3600);
+    data.photos.forEach((p, i) => { urls[p.id] = signed?.[i]?.signedUrl; });
+  }
+  box.innerHTML = `
+    <article class="page"><header class="row" style="justify-content:space-between;align-items:baseline"><h2 class="h2" style="font-size:20px">地點回報</h2><span class="note">${data.reports.length} 件</span></header>
+      ${data.reports.length ? data.reports.map((r) => `<div class="ad-item" data-rep="${r.id}">
+        <div><b>${esc(r.place)}</b>・${esc(kindText(r.kind))}${r.same > 1 ? `<span class="tag">同一地點 ${r.same} 件</span>` : ''}</div>
+        ${r.proposed ? `<div class="note">建議改成：<b>${esc(r.proposed)}</b>${r.kind === 'hours' && r.hours ? `（目前：${esc(r.hours)}）` : ''}</div>` : ''}
+        ${r.note ? `<div class="note">說明：${esc(r.note)}</div>` : ''}
+        <div class="note">${esc(r.who)}・${new Date(r.at).toLocaleString('zh-TW')}</div>
+        <div class="row" style="gap:8px"><button class="btn btn-primary sm" data-ok="${r.id}">採用並更新</button><button class="btn btn-ghost sm" data-no="${r.id}">不採用</button></div>
+      </div>`).join('') : '<p class="note">沒有待處理的回報。</p>'}
+    </article>
+    <article class="page"><header class="row" style="justify-content:space-between;align-items:baseline"><h2 class="h2" style="font-size:20px">被檢舉的照片</h2><span class="note">${data.photos.length} 張</span></header>
+      ${data.photos.length ? `<div class="wall">${data.photos.map((p) => `<figure class="wall-card" data-ph="${p.id}">
+        ${urls[p.id] ? `<img src="${urls[p.id]}" alt="">` : '<div class="note">（照片讀不到）</div>'}
+        <figcaption><span class="who">${esc(p.label || '')}</span><span class="note">${esc(p.who)}・${p.reports} 人檢舉：${(p.reasons || []).map((x) => REPORT_TEXT[x] || x).join('、')}${p.hidden ? '・已自動隱藏' : ''}</span></figcaption>
+        <div class="row" style="gap:6px"><button class="btn btn-ghost sm" data-restore="${p.id}">恢復</button><button class="btn btn-primary sm" data-remove="${p.id}">拿掉</button></div>
+      </figure>`).join('')}</div>` : '<p class="note">沒有被檢舉的照片。</p>'}
+    </article>
+    <p class="note">「拿掉」只會從味道牆移除，照片仍留在主人自己的美食回憶裡。</p>`;
+  const done = (el, text) => { el.innerHTML = `<p class="note">${text}</p>`; };
+  box.querySelectorAll('[data-ok],[data-no]').forEach((b) => b.addEventListener('click', async () => {
+    const id = b.dataset.ok || b.dataset.no, ok = !!b.dataset.ok;
+    b.disabled = true;
+    const { data: r, error: e } = await sb.rpc('admin_review_report', { p_report: id, p_approve: ok, p_note: null });
+    if (e || !r?.ok) { b.disabled = false; return toast('沒有成功：' + (e?.message || r?.code)); }
+    done(b.closest('.ad-item'), ok ? `已採用，地點已更新，回報者 +20 經驗${r.report_king_unlocked ? '，解鎖「回報之王」！' : ''}` : '已標記不採用。');
+  }));
+  box.querySelectorAll('[data-restore],[data-remove]').forEach((b) => b.addEventListener('click', async () => {
+    const id = b.dataset.restore || b.dataset.remove, action = b.dataset.restore ? 'restore' : 'remove';
+    b.disabled = true;
+    const { data: r, error: e } = await sb.rpc('admin_photo', { p_checkin: id, p_action: action });
+    if (e || !r?.ok) { b.disabled = false; return toast('沒有成功：' + (e?.message || r?.code)); }
+    done(b.closest('.wall-card'), action === 'restore' ? '已恢復到味道牆。' : '已從味道牆拿掉。');
+  }));
+}
+
 // ───────── 共用 ─────────
 export function bindNav() {
   ctx.app.querySelectorAll('[data-nav]').forEach((b) => b.addEventListener('click', () => {

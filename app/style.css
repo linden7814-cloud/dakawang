@@ -272,3 +272,8 @@ textarea.field { resize: vertical; font: inherit; }
 .wall-acts .like { border: 0; background: none; font-size: 18px; color: #C8442F; padding: 2px 4px; min-height: 32px; }
 .wall-acts .like b { font-size: 13px; color: var(--earth); }
 .wall-acts .more { border: 0; background: none; font-size: 11px; color: #8C8576; text-decoration: underline; min-height: 32px; }
+/* v17 管理審核 */
+.ad-item { display: flex; flex-direction: column; gap: 4px; padding: 10px 0; border-bottom: 1px dashed rgba(122,90,62,.25); }
+.ad-item .tag { margin-left: 6px; }
+.btn.sm { min-height: 38px; font-size: 14px; width: auto; padding: 0 14px; }
+.admin .wall-card .row .btn.sm { flex: 1; padding: 0 6px; }

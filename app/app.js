@@ -1,6 +1,6 @@
 // 打卡之王｜網頁版（第 1 週：登入、取名、主角外觀、蓋蓋毛色）
 import { createClient } from './vendor/supabase.js'; // supabase-js 2.120.0，本地打包
-import { initPlay, mapScreen, passport, summary, bindNav } from './play.js?v=16';
+import { initPlay, mapScreen, passport, summary, bindNav, adminScreen } from './play.js?v=17';
 import { AVATAR_OPTIONS, CAT_COATS, DEFAULT_AVATAR, avatarSVG, catSVG, sceneSVG } from './art.js?v=12';
 
 const SUPABASE_URL = 'https://whseaukapkpfrctedtkp.supabase.co';
@@ -12,7 +12,7 @@ if (/ Line\//.test(navigator.userAgent) && !new URLSearchParams(location.search)
   const u = new URL(location.href); u.searchParams.set('openExternalBrowser', '1'); location.replace(u.toString());
 }
 const app = document.getElementById('app');
-const APP_VERSION = 'v16';
+const APP_VERSION = 'v17';
 // 信裡連結失敗（過期、或在別的瀏覽器開）時，提示改用驗證碼，並清掉網址上的參數
 const linkErr = (() => {
   const p = new URLSearchParams(location.search), h = new URLSearchParams(location.hash.slice(1));
@@ -243,10 +243,13 @@ function settings() {
       <form id="bindForm" class="stack" novalidate><input id="bindEmail" class="field" type="email" inputmode="email" autocomplete="email" placeholder="you@example.com" aria-label="Email"><button class="btn btn-primary" type="submit">綁定 Email</button></form>
       <div id="bindMsg" role="status"></div>
     </div>` : `<p class="note">登入帳號：${esc(state.session.user.email || '')}</p>`}
+    <button class="btn btn-ghost" id="adminBtn" hidden>管理審核</button>
     <button class="btn btn-ghost" id="logout">登出</button>
     <p class="note">綁定 LINE／Google、刪除帳號與修改外觀，會在後續版本加入。</p>
   </section>`);
   on('#close', 'click', home);
+  on('#adminBtn', 'click', adminScreen);
+  if (!state.session.user.is_anonymous) sb.rpc('is_admin').then(({ data }) => { const b = app.querySelector('#adminBtn'); if (b && data === true) b.hidden = false; });
   on('#bindForm', 'submit', async (e) => {
     e.preventDefault();
     const email = app.querySelector('#bindEmail').value.trim(), out = app.querySelector('#bindMsg');
@@ -286,7 +289,7 @@ sb.auth.onAuthStateChange((event, session) => {
 });
 // 純畫面預覽（不連資料庫寫入）：#preview-onboarding、#preview-home
 const preview = location.hash.replace('#preview-', '');
-if (['onboarding', 'home', 'map', 'passport'].includes(preview)) {
+if (['onboarding', 'home', 'map', 'passport', 'admin'].includes(preview)) {
   try { window.__previewData = await fetch('preview-data.json').then((r) => r.ok ? r.json() : null); } catch {}
   if (window.__previewData) {
     sb.rpc = async (fn) => ({ data: window.__previewData[fn], error: null });
@@ -299,7 +302,7 @@ if (['onboarding', 'home', 'map', 'passport'].includes(preview)) {
   state.draft = { display_name: '阿明', avatar: { ...DEFAULT_AVATAR }, cat_name: '蓋蓋', cat_coat: 'orange', home_area: null };
   state.profile = { display_name: '阿明', avatar: { ...DEFAULT_AVATAR }, cat_name: '蓋蓋', cat_coat: 'calico', xp: 0 };
   state.step = Number(new URLSearchParams(location.search).get('step') || 0);
-  preview === 'home' ? home() : preview === 'map' ? mapScreen() : preview === 'passport' ? passport() : onboarding();
+  preview === 'home' ? home() : preview === 'admin' ? adminScreen() : preview === 'map' ? mapScreen() : preview === 'passport' ? passport() : onboarding();
   throw new Error('preview mode');
 }
 const { data: { session } } = await sb.auth.getSession();
