@@ -1,6 +1,6 @@
 // 打卡之王｜網頁版（第 1 週：登入、取名、主角外觀、蓋蓋毛色）
 import { createClient } from './vendor/supabase.js'; // supabase-js 2.120.0，本地打包
-import { initPlay, mapScreen, passport, summary, bindNav } from './play.js?v=7';
+import { initPlay, mapScreen, passport, summary, bindNav } from './play.js?v=9';
 import { AVATAR_OPTIONS, CAT_COATS, DEFAULT_AVATAR, avatarSVG, catSVG, sceneSVG } from './art.js?v=7';
 
 const SUPABASE_URL = 'https://whseaukapkpfrctedtkp.supabase.co';
@@ -12,7 +12,7 @@ if (/ Line\//.test(navigator.userAgent) && !new URLSearchParams(location.search)
   const u = new URL(location.href); u.searchParams.set('openExternalBrowser', '1'); location.replace(u.toString());
 }
 const app = document.getElementById('app');
-const APP_VERSION = 'v8';
+const APP_VERSION = 'v9';
 // 信裡連結失敗（過期、或在別的瀏覽器開）時，提示改用驗證碼，並清掉網址上的參數
 const linkErr = (() => {
   const p = new URLSearchParams(location.search), h = new URLSearchParams(location.hash.slice(1));
@@ -46,10 +46,20 @@ function welcome() {
       <h2 class="h2">一起去點亮高雄</h2>
       <p class="muted" style="margin:0">去玩、去吃、拍照打卡，每個地方都會在你的護照上留下一枚章。你的貓蓋蓋也會偷偷跑去景點，等你去把牠抓回來。</p>
       <button class="btn btn-primary" id="go">開始冒險</button>
+      <button class="btn btn-ghost" id="browse">先逛逛（不用帳號）</button>
       <button class="linkbtn" id="haveAcct" style="align-self:center">已經有帳號？用 Email 登入</button>
     </div></section>`);
   on('#go', 'click', startGuest);
   on('#haveAcct', 'click', login);
+  on('#browse', 'click', startBrowse);
+}
+
+// 逛逛模式：完全不登入，用示範角色看首頁、地圖、護照和蓋章；不寫入任何資料
+function startBrowse() {
+  state.demo = true;
+  state.session = { user: { id: 'demo', is_anonymous: true } };
+  state.profile = { display_name: '旅人', avatar: { ...DEFAULT_AVATAR }, cat_name: '蓋蓋', cat_coat: 'orange', xp: 0 };
+  home();
 }
 
 // 訪客模式：不用 Email 直接開始，進度存在這支手機；之後可在設定綁定 Email 保留
@@ -200,6 +210,7 @@ async function home() {
       <button class="iconbtn" id="settings" aria-label="設定"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#7A5A3E" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg></button>
     </div>
     <div class="sheet stack">
+      ${state.demo ? `<button class="demo-banner" id="leaveDemo">逛逛模式・不會保存進度　<b>開始真正的冒險 ›</b></button>` : ''}
       <div><div class="muted" style="font-size:13px">早安，${esc(p.display_name)}</div><div class="h2">港都探索度 <span id="pct">…</span></div></div>
       <button class="card-link" id="goMap" style="text-align:left;width:100%"><div>${catSVG(p.cat_coat, 46)}</div><div style="flex:1"><div style="font-size:12px;color:var(--sunset);font-weight:700">${esc(p.cat_name)}在等你出門</div><div class="t" style="font-size:16px;font-weight:700">打開地圖，找附近能打卡的地方</div></div><span aria-hidden="true" style="font-size:20px;color:var(--earth)">›</span></button>
       <div class="stats"><div style="background:#EEF3E6"><b id="nStamps">…</b><span>入境章</span></div><div style="background:#F6EED8"><b id="nPlaces">…</b><span>可收集地點</span></div><div style="background:#E6EEF2"><b id="nDistricts">…</b><span>開放行政區</span></div></div>
@@ -208,8 +219,10 @@ async function home() {
   on('#talk', 'click', () => { lineIdx++; app.querySelector('#talk').textContent = lines[lineIdx % lines.length]; });
   on('#settings', 'click', settings);
   on('#goMap', 'click', mapScreen);
+  on('#leaveDemo', 'click', () => { state.demo = false; state.session = null; state.profile = null; welcome(); });
   bindNav();
   if (state.session.user.id === 'preview' && !window.__previewData) return;
+  // 逛逛模式也讀真實的地點清單（公開資料）
   try {
     const sm = await summary();
     const set = (id, v) => { const el = app.querySelector(id); if (el) el.textContent = v; };
@@ -218,6 +231,7 @@ async function home() {
 }
 
 function settings() {
+  if (state.demo) { state.demo = false; state.session = null; state.profile = null; return welcome(); }
   const p = state.profile;
   render(`<section class="screen pad stack">
     <div class="row" style="justify-content:space-between"><h1 class="h2">設定</h1><button class="iconbtn" id="close" aria-label="關閉">✕</button></div>
@@ -265,6 +279,7 @@ async function route() {
 }
 
 sb.auth.onAuthStateChange((event, session) => {
+  if (state.demo && !session) return;
   const changed = (state.session?.user?.id) !== (session?.user?.id);
   state.session = session;
   if (changed && event !== 'INITIAL_SESSION') route();

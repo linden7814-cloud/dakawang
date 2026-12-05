@@ -83,7 +83,7 @@ export async function mapScreen() {
   map.attributionControl.setPrefix(false);
 
   try {
-    const [list, ds] = await Promise.all([loadPlaces(lastFix), loadDistricts()]);
+    const [list, ds] = await Promise.all([ctx.state.demo && places ? Promise.resolve(places) : loadPlaces(lastFix), loadDistricts()]);
     drawDistricts(ds, list);
     drawPlaces(list);
     const s = await summary();
@@ -131,7 +131,8 @@ async function findMe(pan) {
     const fix = await locate({ wantAcc: 50, timeout: 8000 });
     showMe(fix);
     if (pan) map.setView([fix.lat, fix.lng], 16);
-    const list = await loadPlaces(fix);
+    const list = ctx.state.demo && places ? places.map((x) => ({ ...x, distance_m: meters(fix, x) })).sort((a, b) => a.distance_m - b.distance_m) : await loadPlaces(fix);
+    if (ctx.state.demo) places = list;
     drawer(list);
   } catch (e) {
     if (pan) toast(gpsError(e));
@@ -170,7 +171,7 @@ function placeCard(p) {
     ${p.status !== '正常' ? `<div class="msg">這個地點目前標記為「${esc(p.status)}」，現場狀況可能和資料不同。</div>` : ''}
     <p class="muted" style="margin:0">${d == null ? '開啟定位後，走到 ' + p.radius_m + ' 公尺內就能打卡。' : inRange ? '你已經在範圍內了，可以打卡！' : `距離約 ${fmtDist(d)}，走到 ${p.radius_m} 公尺內就能打卡。`}</p>
     <label class="photo-pick" for="photo"><span id="photoLabel">📷 拍一張照片（可略過）</span><input id="photo" type="file" accept="image/*" capture="environment" hidden></label>
-    <button class="btn btn-primary" id="doCheck">${p.stamped ? '再來一次（+5）' : '打卡蓋章'}</button>
+    <button class="btn btn-primary" id="doCheck">${ctx.state.demo ? '示範蓋章（逛逛模式不會存）' : p.stamped ? '再來一次（+5）' : '打卡蓋章'}</button>
     <p class="note" style="margin:0">照片只有你自己看得到，上傳前會移除拍攝位置等個人資訊。</p>`;
   let photo = null;
   body.querySelector('#back').addEventListener('click', () => drawer(places));
@@ -186,6 +187,12 @@ async function checkin(p, photoFile) {
   const btn = app().querySelector('#doCheck');
   const busy = (t) => { if (btn) { btn.disabled = true; btn.textContent = t; } };
   const reset = () => { if (btn) { btn.disabled = false; btn.textContent = p.stamped ? '再來一次（+5）' : '打卡蓋章'; } };
+  if (state.demo) { // 逛逛模式：不定位、不上傳、不寫資料庫，只示範蓋章
+    const ds = places.filter((x) => x.district_id === p.district_id);
+    const first = !p.stamped; p.stamped = true;
+    return stampRitual(p, { ok: true, first, xp: first ? 30 : 5, district_stamps: ds.filter((x) => x.stamped).length, district_total: ds.length, demo: true },
+      photoFile ? URL.createObjectURL(photoFile) : null);
+  }
   try {
     busy('定位中…');
     const fix = await locate({ wantAcc: 30, timeout: 12000 });
@@ -265,12 +272,13 @@ function stampRitual(p, r, photoUrl) {
       <p class="muted" style="text-align:center;margin:0">${r.first ? `收集到「${esc(p.name)}」` : `${esc(p.name)} 再訪`}　<b style="color:var(--sunset)">+${r.xp} 經驗</b></p>
       <div class="ritual-prog"><span>${esc(p.district_name)}</span><div class="bar"><i style="width:${Math.round(r.district_stamps / Math.max(r.district_total, 1) * 100)}%"></i></div><span>${r.district_stamps}/${r.district_total}</span></div>
       <div class="row" style="gap:10px;align-items:center;justify-content:center">${catSVG(state.profile.cat_coat, 54)}<div class="bubble" style="max-width:220px">${r.first ? `${esc(state.profile.cat_name)}：哇，新的章！` : `${esc(state.profile.cat_name)}：這裡你很熟了嘛。`}</div></div>
+      ${r.demo ? '<p class="note" style="text-align:center;margin:0">這是逛逛模式的示範，關掉網頁就不會留下。</p>' : ''}
       <button class="btn btn-primary" id="ritualOk">收進護照</button>
     </div>`;
   document.body.appendChild(el);
   navigator.vibrate?.(40);
   el.querySelector('#ritualOk').focus();
-  el.querySelector('#ritualOk').addEventListener('click', () => { el.remove(); mapScreen(); });
+  el.querySelector('#ritualOk').addEventListener('click', () => { el.remove(); state.demo ? (map && drawPlaces(places), drawer(places)) : mapScreen(); });
 }
 
 // ───────── 護照頁 ─────────

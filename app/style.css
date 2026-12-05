@@ -173,3 +173,6 @@ button.card-link { border: 1.5px dashed rgba(122,90,62,.35); font: inherit; colo
 .slot.got .ink { border: 3px double #C8442F; color: #C8442F; transform: rotate(-9deg); background: rgba(200,68,47,.06); }
 .slot .nm { font-size: 12px; line-height: 1.3; color: var(--earth); }
 .slot:not(.got) .nm { color: #A89B85; }
+
+.demo-banner { width: 100%; border: 1.5px dashed rgba(181,85,46,.5); background: #FCEDE4 var(--paper-tex); color: #8A3F1E; border-radius: 12px; padding: 9px 12px; font: inherit; font-size: 13px; text-align: left; display: flex; justify-content: space-between; gap: 8px; }
+.demo-banner b { color: var(--sunset); white-space: nowrap; }
